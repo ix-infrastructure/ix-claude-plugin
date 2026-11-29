@@ -119,7 +119,7 @@ When taking the inline path, produce:
 
 If Pro is available, after the report (inline or delegated) is complete:
 ```bash
-ix decisions --format text
+ix decide list --format text 2>/dev/null || ix decisions --format text
 ```
 Append a **Recorded Decisions** section cross-referencing relevant design decisions against the findings — especially decisions that affect god-modules, high-coupling regions, or identified hotspots.
 

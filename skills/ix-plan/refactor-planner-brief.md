@@ -87,7 +87,7 @@ Use only to understand what a target *does* if ix explain was insufficient. Skip
 
 Before finalizing the plan, check for existing decisions or plans that constrain this refactor:
 ```bash
-ix decisions --format text
+ix decide list --format text 2>/dev/null || ix decisions --format text
 ix plan list --format text
 ```
 
@@ -154,5 +154,5 @@ Symbols affected by changes to multiple targets (test after each step):
 
 ## Related Decisions
 
-[Any architectural decisions from ix decisions that constrain this refactor — omit section if none found or pro unavailable]
+[Any architectural decisions recorded in Ix Pro that constrain this refactor — omit section if none found or pro unavailable]
 ```

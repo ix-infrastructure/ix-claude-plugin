@@ -344,7 +344,7 @@ Note: `ix smells` does not support `--path` scoping — results are always repo-
 
 **[Pro]** If Pro is available and `recentDecisions` is non-empty, include relevant architectural decisions in the risk and complexity section:
 ```bash
-ix decisions --format text
+ix decide list --format text 2>/dev/null || ix decisions --format text
 ```
 
 Prioritize:

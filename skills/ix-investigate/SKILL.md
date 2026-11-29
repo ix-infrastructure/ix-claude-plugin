@@ -100,7 +100,7 @@ Read **the symbol only** — never the full file. If the symbol is a class, read
 
 If Pro is available and `recentDecisions` from the briefing is non-empty, check for decisions affecting this symbol:
 ```bash
-ix decisions --topic <resolved-symbol> --format text
+ix decide list --topic <resolved-symbol> --format text 2>/dev/null || ix decisions --topic <resolved-symbol> --format text
 ```
 Include any relevant decisions in the output under **Design context**.
 

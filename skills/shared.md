@@ -70,6 +70,12 @@ plural names were retired and are in `PRO_RETIRED` there, each collapsed into a
 `list` subcommand: `goals` into `ix goal list` (Ix-pro#103), `bugs` into
 `ix bug list` (Ix-pro#108), and `plans` into `ix plan list` (Ix-pro#125).
 
+Ix Pro after 0.2.0 also replaces `decisions` with `ix decide list` (Ix-pro#184).
+Pro 0.2.0 has only `decisions`: there `decide` records a decision, and
+`ix decide list` fails asking for `--rationale`. Never add it: that records a
+decision called "list". To list decisions on either version, run
+`ix decide list --format text 2>/dev/null || ix decisions --format text`.
+
 Two other names are deliberately absent: `instance` no longer exists at all, and `connect`
 is a Pro-only *integrations* command (it opens a browser deep link to link a
 third-party account) — not a way to reach a local backend, which is `ix docker
