@@ -344,8 +344,9 @@ Note: `ix smells` does not support `--path` scoping — results are always repo-
 
 **[Pro]** If Pro is available and `recentDecisions` is non-empty, include relevant architectural decisions in the risk and complexity section:
 ```bash
-ix decide list --format text 2>/dev/null || ix decisions --format text
+ix decisions --format text
 ```
+Only if ix answers `unknown command 'decisions'`, run `ix decide list --format text` instead. Never run it first: Ix Pro 0.2.0 has no `list` subcommand, and its `ix decide` records decisions. Report any other error, except that Ix Pro is required: then skip this.
 
 Prioritize:
 - god modules

@@ -100,8 +100,10 @@ Read **the symbol only** — never the full file. If the symbol is a class, read
 
 If Pro is available and `recentDecisions` from the briefing is non-empty, check for decisions affecting this symbol:
 ```bash
-ix decide list --topic <resolved-symbol> --format text 2>/dev/null || ix decisions --topic <resolved-symbol> --format text
+ix decisions --topic <resolved-symbol> --format text
 ```
+Only if ix answers `unknown command 'decisions'`, run `ix decide list --topic <resolved-symbol> --format text` instead. Never run it first: Ix Pro 0.2.0 has no `list` subcommand, and its `ix decide` records decisions. Report any other error, except that Ix Pro is required: then skip this.
+
 Include any relevant decisions in the output under **Design context**.
 
 ## Output

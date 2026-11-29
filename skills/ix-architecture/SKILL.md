@@ -119,8 +119,10 @@ When taking the inline path, produce:
 
 If Pro is available, after the report (inline or delegated) is complete:
 ```bash
-ix decide list --format text 2>/dev/null || ix decisions --format text
+ix decisions --format text
 ```
+Only if ix answers `unknown command 'decisions'`, run `ix decide list --format text` instead. Never run it first: Ix Pro 0.2.0 has no `list` subcommand, and its `ix decide` records decisions. Report any other error, except that Ix Pro is required: then skip this.
+
 Append a **Recorded Decisions** section cross-referencing relevant design decisions against the findings — especially decisions that affect god-modules, high-coupling regions, or identified hotspots.
 
 ## Save step
