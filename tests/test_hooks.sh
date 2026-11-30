@@ -713,19 +713,18 @@ else
 fi
 
 # A briefing whose every section is empty is a header and a revision number. It
-# tells the model only that Pro is installed, so that is all that is sent: one
-# line, which is what skills read as "Pro is available" (skills/shared.md).
-_BFR_PRO_ONLY="[ix] Session briefing: Ix Pro is available; no goals, plans, decisions or open bugs are on record."
+# tells the model nothing it can act on, so nothing is sent: no "Pro is
+# available" line either (skills/shared.md reads no briefing as nothing on record).
 _BFR_EMPTY=$(mktemp -d -p "${TEST_TMPDIR}")
 run_hook ix-briefing.sh "${_USER_PROMPT_FIXTURE}" \
   IX_ANNOTATE_MODE="off" \
   IX_MOCK_BRIEFING_FILE="${FX_IX}/briefing_empty.txt" \
   TMPDIR="${_BFR_EMPTY}"
 _ctx=$(echo "${_OUT}" | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null || true)
-if [ "${_ctx}" = "${_BFR_PRO_ONLY}" ]; then
-  pass "briefing/an empty briefing says only that Pro is available"
+if [ "${_RC}" -eq 0 ] && [ -z "${_ctx}" ]; then
+  pass "briefing/an empty briefing injects nothing"
 else
-  fail "briefing/an empty briefing says only that Pro is available" "got: ${_OUT:0:160}"
+  fail "briefing/an empty briefing injects nothing" "got: ${_OUT:0:160}"
 fi
 
 # ...but it must still hold the TTL. Caching only non-empty content means a
@@ -799,8 +798,8 @@ run_hook_with_debug_log ix-briefing.sh "${_USER_PROMPT_FIXTURE}" \
   IX_MOCK_BRIEFING_FILE="${FX_IX}/briefing_parsed_changes_only.txt"
 if [ "${_RC}" -ne 0 ]; then
   fail "briefing/parse events alone are not injected" "expected exit 0, got ${_RC}"
-elif [ "$(_bfr_ctx)" != "${_BFR_PRO_ONLY}" ]; then
-  fail "briefing/parse events alone are not injected" "expected only the Pro line, got: ${_OUT:0:160}"
+elif [ -n "$(_bfr_ctx)" ]; then
+  fail "briefing/parse events alone are not injected" "expected nothing injected, got: ${_OUT:0:160}"
 else
   pass "briefing/parse events alone are not injected"
 fi
@@ -817,16 +816,16 @@ fi
 assert_log_not_contains "briefing/nothing dropped from a skipped briefing" \
   "DROP briefing Recent Changes"
 
-# The Pro line means Pro answered. A briefing that failed (here: cut off by its
-# timeout) says nothing, not that Pro is available.
+# A briefing that failed (here: cut off by its timeout) injects nothing, as an
+# empty one does.
 if command -v timeout >/dev/null 2>&1 || command -v gtimeout >/dev/null 2>&1; then
   run_hook ix-briefing.sh "${_USER_PROMPT_FIXTURE}" \
     IX_ANNOTATE_MODE="off" IX_BRIEFING_TIMEOUT="1" IX_MOCK_BRIEFING_SLEEP="3" \
     IX_MOCK_BRIEFING_FILE="${FX_IX}/briefing_empty.txt"
-  if [ "${_RC}" -eq 0 ] && [[ "$(_bfr_ctx)" != *"Pro is available"* ]]; then
-    pass "briefing/no Pro line when the briefing fails"
+  if [ "${_RC}" -eq 0 ] && [ -z "$(_bfr_ctx)" ]; then
+    pass "briefing/a failed briefing injects nothing"
   else
-    fail "briefing/no Pro line when the briefing fails" "got: ${_OUT:0:160}"
+    fail "briefing/a failed briefing injects nothing" "got: ${_OUT:0:160}"
   fi
 fi
 
@@ -2207,13 +2206,17 @@ else
   pass "start/only the session's first prompt"
 fi
 
-run_hook ix-briefing.sh "${_START_FIXTURE}" IX_MOCK_CONTEXT_FILE="${FX_IX}/context_lean_none.txt" \
+run_hook_with_debug_log ix-briefing.sh "${_START_FIXTURE}" IX_MOCK_CONTEXT_FILE="${FX_IX}/context_lean_none.txt" \
   IX_MOCK_BRIEFING_FILE="${FX_IX}/briefing_empty.txt"
 if printf '%s' "${_OUT}" | grep -q "Starting points\|no confident starting point"; then
   fail "start/no line when Ix trusts no starting point" "got: ${_OUT}"
 else
   pass "start/no line when Ix trusts no starting point"
 fi
+# The debug log keeps Ix's reason, not just the verdict.
+assert_log_contains "start/the trusts-none log line carries Ix's reason" \
+  "SKIP start points (Ix trusts none): Ix found no confident starting point for this issue: nothing in the issue resolved to a definition."
+
 
 run_hook ix-briefing.sh "${_START_FIXTURE}" IX_ISSUE_START=off IX_MOCK_BRIEFING_FILE="${FX_IX}/briefing_empty.txt"
 if printf '%s' "${_OUT}" | grep -q "Starting points"; then
@@ -2242,20 +2245,30 @@ run_hook ix-briefing.sh "${_START_FIXTURE}"
 assert_additional_context "start/starting points beside the session briefing" "[ix] Session briefing:"
 assert_additional_context "start/session briefing beside the starting points" "[ix] Starting points for this task"
 
-# ── The start-points block ends with one line naming the ix commands ─────────
-# The model never ran `ix` on its own; this is the only place it learns the
-# command is in its shell, and only when the block is injected at all.
+# ── Optional: the start-points block can end with one line naming ix commands ─
+# Off by default (the model never ran `ix` after reading it). With
+# IX_BRIEFING_TOOL_HINT=on it closes the start-points block, and only that block.
 _TOOL_HINT="Ix also answers in this shell: ix callers <symbol> / ix impact <symbol> (who uses it, what breaks if it changes), ix locate <name> (where it is defined). Read-only; cheaper than repeated grep for common names."
 _start_ctx() { echo "${_OUT}" | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null || true; }
 
+# Default: the start points go in without the hint.
 run_hook ix-briefing.sh "${_START_FIXTURE}" IX_ANNOTATE_MODE=off IX_MOCK_BRIEFING_FILE="${FX_IX}/briefing_empty.txt"
+assert_additional_context "start/default keeps the start points" "[ix] Starting points for this task"
+if printf '%s' "$(_start_ctx)" | grep -q "ix callers"; then
+  fail "start/no tool hint by default" "got: ${_OUT}"
+else
+  pass "start/no tool hint by default"
+fi
+
+run_hook ix-briefing.sh "${_START_FIXTURE}" IX_BRIEFING_TOOL_HINT=on IX_ANNOTATE_MODE=off \
+  IX_MOCK_BRIEFING_FILE="${FX_IX}/briefing_empty.txt"
 assert_additional_context "start/tool hint with the starting points" "${_TOOL_HINT}"
 _ctx=$(_start_ctx)
 _expected="[ix] Starting points for this task, from Ix's graph (a starting point, not a restriction; verify anything you rely on):
 $(cat "${FX_IX}/context_lean.txt")
 ${_TOOL_HINT}"
-# The empty briefing adds only its one Pro line, after the block.
-if [ "${_ctx}" = "${_expected}"$'\n'"${_BFR_PRO_ONLY}" ]; then
+# The empty briefing adds nothing after the block.
+if [ "${_ctx}" = "${_expected}" ]; then
   pass "start/tool hint is the block's last line"
 else
   fail "start/tool hint is the block's last line" "got: ${_ctx}"
@@ -2267,18 +2280,18 @@ else
 fi
 
 # A briefing of parse events only is dropped; the start points and the hint
-# still go in, then the one line saying Pro is available, and nothing else.
-run_hook ix-briefing.sh "${_START_FIXTURE}" IX_ANNOTATE_MODE=off \
+# still go in, and nothing else.
+run_hook ix-briefing.sh "${_START_FIXTURE}" IX_BRIEFING_TOOL_HINT=on IX_ANNOTATE_MODE=off \
   IX_MOCK_BRIEFING_FILE="${FX_IX}/briefing_parsed_changes_only.txt"
 _ctx=$(_start_ctx)
-if [ "${_RC}" -eq 0 ] && [ "${_ctx}" = "${_expected}"$'\n'"${_BFR_PRO_ONLY}" ]; then
+if [ "${_RC}" -eq 0 ] && [ "${_ctx}" = "${_expected}" ]; then
   pass "start/start points without a parse-only briefing"
 else
   fail "start/start points without a parse-only briefing" "got: ${_ctx:0:400}"
 fi
 
 # With a session briefing too: the hint closes the start points, before it.
-run_hook ix-briefing.sh "${_START_FIXTURE}" IX_ANNOTATE_MODE=off
+run_hook ix-briefing.sh "${_START_FIXTURE}" IX_BRIEFING_TOOL_HINT=on IX_ANNOTATE_MODE=off
 _ctx=$(_start_ctx)
 _before="${_ctx%%\[ix\] Session briefing:*}"
 if [ "${_before}" != "${_ctx}" ] && [ "${_before}" = "${_expected}"$'\n' ]; then
@@ -2288,20 +2301,20 @@ else
 fi
 
 # No start points, no hint: a briefing-only prompt stays as it was.
-run_hook ix-briefing.sh "${_START_FIXTURE}" IX_MOCK_CONTEXT_FILE="${FX_IX}/context_lean_none.txt"
+run_hook ix-briefing.sh "${_START_FIXTURE}" IX_BRIEFING_TOOL_HINT=on IX_MOCK_CONTEXT_FILE="${FX_IX}/context_lean_none.txt"
 assert_additional_context "start/briefing still injected without start points" "[ix] Session briefing:"
 if printf '%s' "$(_start_ctx)" | grep -q "ix callers"; then
   fail "start/no tool hint without start points" "got: ${_OUT}"
 else
   pass "start/no tool hint without start points"
 fi
-run_hook ix-briefing.sh "${_USER_PROMPT_FIXTURE}"
+run_hook ix-briefing.sh "${_USER_PROMPT_FIXTURE}" IX_BRIEFING_TOOL_HINT=on
 if printf '%s' "${_OUT}" | grep -q "ix callers"; then
   fail "start/no tool hint on a short prompt" "got: ${_OUT}"
 else
   pass "start/no tool hint on a short prompt"
 fi
-run_hook ix-briefing.sh "${_START_FIXTURE}" IX_ISSUE_START=off
+run_hook ix-briefing.sh "${_START_FIXTURE}" IX_BRIEFING_TOOL_HINT=on IX_ISSUE_START=off
 if printf '%s' "${_OUT}" | grep -q "ix callers"; then
   fail "start/no tool hint with IX_ISSUE_START=off" "got: ${_OUT}"
 else
@@ -2319,9 +2332,11 @@ for _hint_off in off 0 false; do
     pass "start/IX_BRIEFING_TOOL_HINT=${_hint_off} drops the hint"
   fi
 done
-run_hook ix-briefing.sh "${_START_FIXTURE}" IX_BRIEFING_TOOL_HINT=on \
-  IX_ANNOTATE_MODE=off IX_MOCK_BRIEFING_FILE="${FX_IX}/briefing_empty.txt"
-assert_additional_context "start/IX_BRIEFING_TOOL_HINT=on keeps the hint" "${_TOOL_HINT}"
+for _hint_on in on 1 true; do
+  run_hook ix-briefing.sh "${_START_FIXTURE}" IX_BRIEFING_TOOL_HINT="${_hint_on}" \
+    IX_ANNOTATE_MODE=off IX_MOCK_BRIEFING_FILE="${FX_IX}/briefing_empty.txt"
+  assert_additional_context "start/IX_BRIEFING_TOOL_HINT=${_hint_on} adds the hint" "${_TOOL_HINT}"
+done
 
 # ═════════════════════════════════════════════════════════════════════════════
 # ix-annotate.sh — Stop hook attribution
@@ -3633,6 +3648,37 @@ if [ -z "${_missing_hooks}" ]; then
   pass "docs/every ix-*.sh a doc names exists"
 else
   fail "docs/every ix-*.sh a doc names exists" "missing:${_missing_hooks}"
+fi
+
+# Every relative Markdown link under skills/ resolves, and every `/ix-<name>`
+# slash command a doc names is a skill the plugin ships (#63: skills sent the
+# model to an `/ix-help` that did not exist).
+_broken_links=""
+while IFS= read -r -d '' _f; do
+  _dir=$(dirname "${_f}")
+  for _target in $(grep -oE '\]\([^)[:space:]]+\)' "${_f}" | sed -E 's/^\]\(//; s/\)$//'); do
+    case "${_target}" in
+      http://*|https://*|mailto:*|\#*) continue ;;
+    esac
+    _path="${_target%%#*}"
+    [ -e "${_dir}/${_path}" ] || _broken_links="${_broken_links} ${_f#"${_REPO_DIR}/"}->${_target}"
+  done
+done < <(find "${_REPO_DIR}/skills" -name '*.md' -print0)
+if [ -z "${_broken_links}" ]; then
+  pass "docs/every relative link under skills/ resolves"
+else
+  fail "docs/every relative link under skills/ resolves" "broken:${_broken_links}"
+fi
+
+_missing_skills=""
+for _s in $(grep -rhoE '`/ix-[a-z0-9-]+' "${_REPO_DIR}/skills" "${_REPO_DIR}/README.md" "${_REPO_DIR}/CLAUDE.md" 2>/dev/null \
+    | sed 's/^`\///' | sort -u); do
+  [ -f "${_REPO_DIR}/skills/${_s}/SKILL.md" ] || _missing_skills="${_missing_skills} /${_s}"
+done
+if [ -z "${_missing_skills}" ]; then
+  pass "docs/every /ix-* slash command a doc names is a shipped skill"
+else
+  fail "docs/every /ix-* slash command a doc names is a shipped skill" "missing:${_missing_skills}"
 fi
 
 # _list_md_files: ignored local notes are skipped in git, found outside it.
