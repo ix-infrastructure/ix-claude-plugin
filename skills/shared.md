@@ -118,7 +118,6 @@ real either way (`decisions`: json 1,144 B → text 446 B).
 | Find what a function calls | `ix callees <symbol> --limit 15 --format llm` |
 | Find what imports a module | `ix imported-by <symbol> --format llm` |
 | Check what a file exports | `ix overview <path> --format llm` |
-| Not sure which to use | `/ix-help <task description>` |
 
 ---
 
@@ -237,4 +236,3 @@ Then use `ix read AuthService` only if the structural data is insufficient.
 | [ix-debug](ix-debug/SKILL.md) | Root cause analysis from a symptom |
 | [ix-architecture](ix-architecture/SKILL.md) | Design health audit |
 | [ix-docs](ix-docs/SKILL.md) | Narrative-first documentation from graph |
-| [ix-help](ix-help/SKILL.md) | Route to the right skill or command |
