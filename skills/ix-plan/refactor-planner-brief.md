@@ -91,6 +91,7 @@ ix decisions --format text
 ix plan list --format text
 ```
 
+- Only if `ix decisions` answers `unknown command 'decisions'`, run `ix decide list --format text` instead. Never run it first: Ix Pro 0.2.0 has no `list` subcommand, and its `ix decide` records decisions. Report any other error, except that Ix Pro is required: then skip this.
 - Surface any decisions that apply to the targets — these may restrict how or whether certain changes are safe
 - If a plan already exists for this change set, align the output to it rather than duplicating
 - Skip this step if `ix` is not available or pro commands are not enabled
@@ -154,5 +155,5 @@ Symbols affected by changes to multiple targets (test after each step):
 
 ## Related Decisions
 
-[Any architectural decisions from ix decisions that constrain this refactor — omit section if none found or pro unavailable]
+[Any architectural decisions recorded in Ix Pro that constrain this refactor — omit section if none found or pro unavailable]
 ```

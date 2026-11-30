@@ -346,6 +346,7 @@ Note: `ix smells` does not support `--path` scoping — results are always repo-
 ```bash
 ix decisions --format text
 ```
+Only if ix answers `unknown command 'decisions'`, run `ix decide list --format text` instead. Never run it first: Ix Pro 0.2.0 has no `list` subcommand, and its `ix decide` records decisions. Report any other error, except that Ix Pro is required: then skip this.
 
 Prioritize:
 - god modules
