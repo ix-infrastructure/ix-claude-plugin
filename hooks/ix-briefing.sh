@@ -8,6 +8,12 @@
 # is enabled, also injects a per-turn instruction telling Claude to end its
 # response with a terse "Ix:" line inferred from the [ix] context it saw.
 #
+# Off by default: what it injects goes into the model's context and stays there
+# for the rest of the session. In paired benchmark runs the plugin with this
+# hook on by default cost more than Claude Code without the plugin, at equal
+# quality. IX_CLAUDE_HINTS=on (or 1/true) turns it on, unchanged; IX_ISSUE_START,
+# IX_BRIEFING_TOOL_HINT and IX_ANNOTATE_CHANNEL then work as before.
+#
 # Exit 0 + JSON stdout → hookSpecificOutput.additionalContext, added to the prompt
 # Exit 0 + no stdout  → no-op
 
@@ -15,6 +21,9 @@
 [ -z "${IX_DEBUG_LOG:-}" ] || source "${BASH_SOURCE[0]%/*}/lib/timing.sh" ix-briefing 2>/dev/null
 
 set -euo pipefail
+
+# Off: exit before reading stdin, jq or the library.
+case "${IX_CLAUDE_HINTS:-off}" in on|1|true) ;; *) exit 0 ;; esac
 
 BRIEFING_TTL=600  # 10 minutes
 INPUT=$(cat)

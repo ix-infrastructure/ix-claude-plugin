@@ -13,7 +13,7 @@ Claude          = reasoning engine
 Skills / Agents = task abstractions over the graph
 ```
 The plugin exists to make that model usable inside Claude Code through install-time
-teaching, hook-driven context injection, and higher-level reasoning skills.
+teaching, opt-in hook-driven context injection, and higher-level reasoning skills.
 
 ## Repo Structure
 ```text
@@ -31,8 +31,8 @@ agents/
   ix-explorer.md             the one agent
 hooks/
   hooks.json                 active Claude Code hook registry
-  ix-briefing.sh             prompt-time session context
-  ix-annotate.sh             visible attribution / briefing annotation
+  ix-briefing.sh             prompt-time session context (off unless IX_CLAUDE_HINTS=on)
+  ix-annotate.sh             visible attribution / briefing annotation (off unless IX_CLAUDE_HINTS=on)
   ix-intercept.sh            Grep / Glob interception (off unless IX_GREP_INTERCEPT=on)
   ix-bash.sh                 grep / rg detection inside Bash commands (off unless IX_GREP_INTERCEPT=on)
   ix-pre-edit.sh             pre-edit impact warning (off unless IX_PRE_EDIT_GATE=on)
@@ -51,9 +51,11 @@ tests/
   plugin.json                plugin manifest
   marketplace.json           marketplace metadata
 ```
-Active hooks are defined by `hooks/hooks.json`: briefing + annotate on prompt
-submit, intercept for `Grep|Glob`, bash interception for `Bash`, pre-edit
-warnings for edits, ingest on post-edit, and full map refresh on `Stop`.
+Active hooks are defined by `hooks/hooks.json`: briefing on prompt submit,
+intercept for `Grep|Glob`, bash interception for `Bash`, pre-edit warnings for
+edits, ingest and dependents on post-edit, and annotate plus the map refresh on
+`Stop`. By default only ingest and the `Stop` map refresh do anything: both are
+async and print nothing.
 
 ## Skills
 Each skill is a reasoning protocol, not a command alias. It should choose the
@@ -111,6 +113,12 @@ Hook work:
 - Put reusable logic in `hooks/ix-lib.sh` or `hooks/lib/index.sh`, not inline everywhere.
 - Keep hook output short and attributable; these paths are latency-sensitive.
 - Every `hooks/*.sh` is registered in `hooks/hooks.json`, a library the hooks source, or a documented command-line helper (`ix-report.sh`); delete a hook you unregister (git history keeps it). `tests/test_hooks.sh` ("hook registry") enforces this, and that every env default in `hooks/lib/index.sh` is read by a hook.
+- Nothing the plugin prints by default reaches the model. A hook that adds context,
+  shows the person a message or holds up a tool call is off by default behind a
+  switch (`IX_CLAUDE_HINTS` for the briefing and annotate, one per hook for the
+  others) and exits on its first lines when off, before reading stdin, jq or the
+  library. Async hooks print nothing: Claude Code hands an async hook's
+  `systemMessage` and `additionalContext` to the model on its next turn.
 - Hook output must be something Claude Code reads: context goes in
   `hookSpecificOutput.additionalContext` with `hookEventName` set to the firing event
   (a top-level `additionalContext` is ignored). Never emit `permissionDecision: "allow"`

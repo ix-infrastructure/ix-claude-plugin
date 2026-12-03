@@ -175,7 +175,7 @@ ix subsystems --format llm
 ix subsystems --list --format llm
 ```
 
-**Pro check:** do not run `ix briefing` — you have already been told. The
+**Pro check:** do not run `ix briefing`. With `IX_CLAUDE_HINTS=on`, the
 plugin's UserPromptSubmit hook injects an `[ix] Session briefing` once per TTL
 whenever Pro is reachable. Seen one this session? Pro is available; take
 `activeGoals`, `recentDecisions` and `recentChanges` from it. Not seen one? Skip

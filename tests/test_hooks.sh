@@ -17,16 +17,17 @@ FAIL_COUNT=0
 TEST_TMPDIR=$(mktemp -d)
 trap 'rm -rf "${TEST_TMPDIR}"' EXIT
 
-# The search hints (ix-bash.sh, ix-intercept.sh), the pre-edit warning and the
-# post-edit dependents are off by default. Every case below runs them switched
-# on, where they must behave exactly as they did when they were always on; the
-# "off by default" section turns the switches back off (_switches_default).
+# Every hook that prints is off by default: the prompt briefing and the Stop
+# summary (IX_CLAUDE_HINTS), the search hints (ix-bash.sh, ix-intercept.sh),
+# the pre-edit warning and the post-edit dependents. Every case below runs them
+# switched on, where they must behave exactly as they did when they were on;
+# the "off by default" section turns the switches back off (_switches_default).
 _switches_on() {
-  export IX_GREP_INTERCEPT=on IX_EDIT_DEPENDENTS=on IX_PRE_EDIT_GATE=on
+  export IX_CLAUDE_HINTS=on IX_GREP_INTERCEPT=on IX_EDIT_DEPENDENTS=on IX_PRE_EDIT_GATE=on
   unset IX_BASH_EDIT_CLASSIFIER
 }
 _switches_default() {
-  unset IX_GREP_INTERCEPT IX_EDIT_DEPENDENTS IX_PRE_EDIT_GATE IX_BASH_EDIT_CLASSIFIER
+  unset IX_CLAUDE_HINTS IX_GREP_INTERCEPT IX_EDIT_DEPENDENTS IX_PRE_EDIT_GATE IX_BASH_EDIT_CLASSIFIER
 }
 _switches_on
 
@@ -518,7 +519,7 @@ printf '{"tool_name":"Edit","tool_input":{"file_path":"/repo/README.md","old_str
 # ix-briefing.sh — prompt briefing and model-authored attribution instruction
 #
 # Fires on: UserPromptSubmit
-# Fires by default to inject model-authored ix attribution guidance
+# Off by default; IX_CLAUDE_HINTS=on (set by _switches_on) for every case here
 # No-ops: IX_ANNOTATE_MODE=off, empty prompt
 # Manual smoke test: see SMOKE_TESTS.md § ix-briefing.sh
 # ═════════════════════════════════════════════════════════════════════════════
@@ -1873,7 +1874,8 @@ run_hook ix-dependents.sh "${_DEP_GIT_DIFF}" IX_BASH_EDIT_CLASSIFIER=off
 assert_additional_context "dependents/IX_BASH_EDIT_CLASSIFIER=off reports as before" "Ix: you changed \`login\`"
 
 # ═════════════════════════════════════════════════════════════════════════════
-# Off by default: ix-bash.sh, ix-intercept.sh, ix-pre-edit.sh, ix-dependents.sh
+# Off by default: ix-briefing.sh, ix-annotate.sh (IX_CLAUDE_HINTS), ix-bash.sh,
+# ix-intercept.sh, ix-pre-edit.sh, ix-dependents.sh
 #
 # With no switch set, each one exits on its first lines: no ix call, no jq, no
 # library (which would create the plugin's state dir), no output, exit 0.
@@ -1943,6 +1945,59 @@ run_hook ix-pre-edit.sh "${FX_IN}/edit_high_risk.json" IX_PRE_EDIT_GATE=on
 assert_additional_context "off/IX_PRE_EDIT_GATE=on: ix-pre-edit.sh speaks" "HIGH-RISK EDIT"
 run_hook ix-dependents.sh "${_DEP_BASH_FIXTURE}" IX_EDIT_DEPENDENTS=on
 assert_additional_context "off/IX_EDIT_DEPENDENTS=on: ix-dependents.sh speaks" "Ix: you changed \`login\`"
+
+# The prompt briefing and the Stop summary (IX_CLAUDE_HINTS). The cases are
+# ones where each prints when on: a session's first, task-sized prompt (start
+# points, and the mock's Pro briefing), and a Stop after a turn whose ledger
+# has an entry to summarise.
+_OFF_START_FIXTURE=$(mktemp -p "${TEST_TMPDIR}" --suffix=.json)
+printf '{"session_id":"s-off","prompt":"AuthService.login rejects valid tokens after the session refresh; fix it so refreshed sessions can log in"}' \
+  > "${_OFF_START_FIXTURE}"
+_OFF_STOP_FIXTURE=$(mktemp -p "${TEST_TMPDIR}" --suffix=.json)
+printf '{"session_id":"test-session-001"}' > "${_OFF_STOP_FIXTURE}"
+_off_ann_home=$(mktemp -d -p "${TEST_TMPDIR}")
+env HOME="${_off_ann_home}" TMPDIR="$(mktemp -d -p "${TEST_TMPDIR}")" IX_LEDGER_MODE=on IX_ERROR_MODE=off \
+  IX_GREP_INTERCEPT=on PATH="${TESTS_DIR}:${PATH}" \
+  bash "${HOOKS_DIR}/ix-intercept.sh" < "${FX_IN}/grep_plain.json" >/dev/null 2>&1 || true
+_OFF_ANN=(HOME="${_off_ann_home}" IX_LEDGER_MODE=on)
+
+off_case "off/ix-briefing.sh: first task-sized prompt" ix-briefing.sh "${_OFF_START_FIXTURE}"
+off_case "off/ix-briefing.sh: short prompt" ix-briefing.sh "${_USER_PROMPT_FIXTURE}"
+off_case "off/ix-annotate.sh: Stop after a turn Ix helped" ix-annotate.sh "${_OFF_STOP_FIXTURE}" "${_OFF_ANN[@]}"
+# The briefing's and the summary's own switches do not turn them on.
+off_case "off/IX_ANNOTATE_CHANNEL=both alone: ix-briefing.sh" ix-briefing.sh "${_USER_PROMPT_FIXTURE}" \
+  IX_ANNOTATE_CHANNEL=both IX_ANNOTATE_MODE=brief IX_ISSUE_START=on
+off_case "off/IX_ANNOTATE_MODE=brief alone: ix-annotate.sh" ix-annotate.sh "${_OFF_STOP_FIXTURE}" "${_OFF_ANN[@]}" \
+  IX_ANNOTATE_MODE=brief IX_ANNOTATE_CHANNEL=systemMessage
+# Only on, 1 or true turns them on.
+for _v in off 0 false ""; do
+  off_case "off/IX_CLAUDE_HINTS='${_v}': ix-briefing.sh" ix-briefing.sh "${_OFF_START_FIXTURE}" IX_CLAUDE_HINTS="${_v}"
+  off_case "off/IX_CLAUDE_HINTS='${_v}': ix-annotate.sh" ix-annotate.sh "${_OFF_STOP_FIXTURE}" "${_OFF_ANN[@]}" \
+    IX_CLAUDE_HINTS="${_v}"
+done
+# Each switch turns on its own hooks only.
+off_case "off/the other switches leave ix-briefing.sh off" ix-briefing.sh "${_OFF_START_FIXTURE}" \
+  IX_GREP_INTERCEPT=on IX_PRE_EDIT_GATE=on IX_EDIT_DEPENDENTS=on IX_BLOCK_ON_HIGH_CONFIDENCE=1
+off_case "off/the other switches leave ix-annotate.sh off" ix-annotate.sh "${_OFF_STOP_FIXTURE}" "${_OFF_ANN[@]}" \
+  IX_GREP_INTERCEPT=on IX_PRE_EDIT_GATE=on IX_EDIT_DEPENDENTS=on IX_BLOCK_ON_HIGH_CONFIDENCE=1
+off_case "off/IX_CLAUDE_HINTS=on leaves ix-bash.sh off" ix-bash.sh "${_BASH_GREP_FIXTURE}" IX_CLAUDE_HINTS=on
+off_case "off/IX_CLAUDE_HINTS=on leaves ix-intercept.sh off" ix-intercept.sh "${FX_IN}/grep_plain.json" IX_CLAUDE_HINTS=on
+off_case "off/IX_CLAUDE_HINTS=on leaves ix-pre-edit.sh off" ix-pre-edit.sh "${FX_IN}/edit_high_risk.json" IX_CLAUDE_HINTS=on
+off_case "off/IX_CLAUDE_HINTS=on leaves ix-dependents.sh off" ix-dependents.sh "${_DEP_BASH_FIXTURE}" IX_CLAUDE_HINTS=on
+
+# Switched on, each prints what it printed when it was on by default.
+for _v in on 1 true; do
+  run_hook ix-briefing.sh "${_USER_PROMPT_FIXTURE}" IX_CLAUDE_HINTS="${_v}"
+  assert_additional_context "off/IX_CLAUDE_HINTS=${_v}: ix-briefing.sh injects the session briefing" "[ix] Session briefing:"
+  run_hook ix-annotate.sh "${_OFF_STOP_FIXTURE}" "${_OFF_ANN[@]}" IX_CLAUDE_HINTS="${_v}"
+  assert_system_message "off/IX_CLAUDE_HINTS=${_v}: ix-annotate.sh shows its summary" \
+    "Ix answered Grep for AuthService with its definition and callers."
+done
+run_hook ix-briefing.sh "${_OFF_START_FIXTURE}" IX_CLAUDE_HINTS=on
+assert_additional_context "off/IX_CLAUDE_HINTS=on: ix-briefing.sh injects the starting points" \
+  "[ix] Starting points for this task"
+assert_additional_context "off/IX_CLAUDE_HINTS=on: ix-briefing.sh injects the Pro briefing with them" \
+  "[ix] Session briefing:"
 _switches_on
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -2342,8 +2397,9 @@ done
 # ix-annotate.sh — Stop hook attribution
 #
 # Fires on: Stop (synchronous, before ix-map.sh)
-# Fires when: IX_ANNOTATE_MODE=brief AND at least one ledger entry with
-#             ctx_chars > 0 exists for this session
+# Fires when: IX_CLAUDE_HINTS=on (set by _switches_on), IX_ANNOTATE_MODE=brief
+#             AND at least one ledger entry with ctx_chars > 0 exists for this
+#             session
 #
 # No-ops:
 #   - IX_ANNOTATE_MODE=off → silent
@@ -2652,6 +2708,40 @@ elif [ -n "${_OUT2}" ]; then
 else
   pass "${_silence_name}"
 fi
+
+# With IX_CLAUDE_HINTS on, the prompt briefing is the first hook to run, and
+# its notice goes to the person (a synchronous hook's systemMessage).
+_no_ix_tmp=$(mktemp -d -p "${TEST_TMPDIR}")
+_RC=0
+_OUT=$(env TMPDIR="${_no_ix_tmp}" IX_LEDGER_MODE="off" IX_ERROR_MODE="off" IX_CLAUDE_HINTS=on \
+  PATH="${_NO_IX_PATH}" bash "${HOOKS_DIR}/ix-briefing.sh" < "${_USER_PROMPT_FIXTURE}" 2>/dev/null) || _RC=$?
+_HOOK_EVENT="UserPromptSubmit"
+check_host_schema "ix-briefing.sh without ix"
+assert_system_message "unavailable/IX_CLAUDE_HINTS=on: the prompt briefing gives the notice" "ix not found"
+
+# Off, only the async map requests run, and Claude Code hands an async hook's
+# systemMessage to the model on its next turn rather than to the person: they
+# exit without a notice, and leave it owed for when the hints are turned on.
+_switches_default
+_no_ix_tmp=$(mktemp -d -p "${TEST_TMPDIR}")
+for _no_ix_case in "ix-map.sh:${_STOP_FIXTURE}" "ix-ingest.sh:${FX_IN}/edit_high_risk.json"; do
+  _RC=0
+  _OUT=$(env TMPDIR="${_no_ix_tmp}" IX_LEDGER_MODE="off" IX_ERROR_MODE="off" PATH="${_NO_IX_PATH}" \
+    bash "${HOOKS_DIR}/${_no_ix_case%%:*}" < "${_no_ix_case#*:}" 2>/dev/null) || _RC=$?
+  if [ "${_RC}" -ne 0 ]; then
+    fail "unavailable/defaults: ${_no_ix_case%%:*} gives no notice" "expected exit 0, got ${_RC}"
+  elif [ -n "${_OUT}" ]; then
+    fail "unavailable/defaults: ${_no_ix_case%%:*} gives no notice" "got: ${_OUT:0:100}"
+  else
+    pass "unavailable/defaults: ${_no_ix_case%%:*} gives no notice"
+  fi
+done
+if compgen -G "${_no_ix_tmp}/ix-plugin-cache-*/unavailable-notified" >/dev/null; then
+  fail "unavailable/defaults: the notice is still owed" "marker written with the hints off"
+else
+  pass "unavailable/defaults: the notice is still owed"
+fi
+_switches_on
 
 # ═════════════════════════════════════════════════════════════════════════════
 # ix-bash.sh: pattern extraction regex portability
@@ -2998,6 +3088,27 @@ _s=$(mktemp -d -p "${TEST_TMPDIR}")
 run_automap ix-ingest.sh "${_s}" "$(_am_edit "${_AM_PLAIN}" "${_AM_PLAIN}/scratch.ts")"
 assert_no_map "ingest/edit in a non-git dir → no map" "${_s}" "AUTOMAP skip: no git root"
 
+# The map requests are on by default and IX_CLAUDE_HINTS does not touch them:
+# with every switch at its default they map as above and print nothing.
+_switches_default
+_s=$(mktemp -d -p "${TEST_TMPDIR}")
+run_automap ix-map.sh "${_s}" "$(_am_stop "${_AM_REPO_A}")"
+_am_quiet_out="${_OUT}"
+assert_mapped "automap/defaults: Stop maps the root" "${_s}" "${_AM_REPO_A}" 1
+run_automap ix-ingest.sh "${_s}" "$(_am_edit "${_AM_REPO_A}" "${_AM_REPO_A}/src/app.ts")"
+_am_quiet_out="${_am_quiet_out}${_OUT}"
+assert_mapped "automap/defaults: an edit shares the debounce" "${_s}" "${_AM_REPO_A}" 1
+_s=$(mktemp -d -p "${TEST_TMPDIR}")
+run_automap ix-ingest.sh "${_s}" "$(_am_edit "${_AM_REPO_A}" "${_AM_REPO_A}/src/app.ts")"
+_am_quiet_out="${_am_quiet_out}${_OUT}"
+assert_mapped "automap/defaults: an edit maps the root" "${_s}" "${_AM_REPO_A}" 1
+if [ -z "${_am_quiet_out}" ]; then
+  pass "automap/defaults: the map requests print nothing"
+else
+  fail "automap/defaults: the map requests print nothing" "got: ${_am_quiet_out:0:160}"
+fi
+_switches_on
+
 # The mock is as strict as the CLI about what these hooks used to send.
 _RC=0; PATH="${TESTS_DIR}:${PATH}" ix map "${_AM_REPO_A}/src/app.ts" >/dev/null 2>"${_am_base}/err" || _RC=$?
 if [ "${_RC}" -eq 1 ] && grep -q "Map path is not a directory" "${_am_base}/err"; then
@@ -3226,6 +3337,8 @@ fi
 
 # The defaults: each off path exits before stdin is read, so tool is "-".
 _switches_default
+timed_case "timing/briefing off by default" ix-briefing.sh "${_USER_PROMPT_FIXTURE}" 0 -
+timed_case "timing/annotate off by default" ix-annotate.sh "${_STOP_FIXTURE}" 0 -
 timed_case "timing/bash off by default" ix-bash.sh "${_BASH_GREP_FIXTURE}" 0 -
 timed_case "timing/intercept Grep off by default" ix-intercept.sh "${FX_IN}/grep_plain.json" 0 -
 timed_case "timing/intercept Glob off by default" ix-intercept.sh "${FX_IN}/glob_path.json" 0 -

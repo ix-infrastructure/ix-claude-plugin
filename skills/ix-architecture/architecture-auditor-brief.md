@@ -67,7 +67,7 @@ Do not continue running queries once you have sufficient evidence. If the findin
 
 ### Step 6 — Active plans cross-reference **[Pro]**
 
-Do not run `ix briefing` — you have already been told. The plugin's
+Do not run `ix briefing`. With `IX_CLAUDE_HINTS=on`, the plugin's
 UserPromptSubmit hook injects an `[ix] Session briefing` once per TTL whenever
 Pro is reachable.
 

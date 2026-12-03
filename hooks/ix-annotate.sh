@@ -16,11 +16,19 @@
 # note is not worth a model turn on every stop, so the `additionalContext` and
 # `both` channels fall back to systemMessage here. The top-level
 # `additionalContext` this hook used to print was never read (unrecognized key).
+# It never prints a `decision` either, so it never keeps Claude from stopping.
+#
+# Off by default, with the hooks whose work it summarises: IX_CLAUDE_HINTS=on
+# (or 1/true) turns it on, unchanged; IX_ANNOTATE_MODE and IX_ANNOTATE_CHANNEL
+# then work as before.
 
 # One EXIT line with this run's wall time in IX_DEBUG_LOG; nothing when unset.
 [ -z "${IX_DEBUG_LOG:-}" ] || source "${BASH_SOURCE[0]%/*}/lib/timing.sh" ix-annotate 2>/dev/null
 
 set -euo pipefail
+
+# Off: exit before reading stdin, jq or the library.
+case "${IX_CLAUDE_HINTS:-off}" in on|1|true) ;; *) exit 0 ;; esac
 
 INPUT=$(cat)
 [ -n "${INPUT:-}" ] || exit 0

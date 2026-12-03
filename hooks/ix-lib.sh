@@ -314,9 +314,17 @@ ix_trim_jsonl() {
 # ── Health check (no ix status — commands fail fast on their own) ─────────────
 # Keeps a 300s TTL cache so ix_check_pro can schedule re-checks without
 # calling ix status (which takes 6s+ and would reliably timeout 10s hooks).
+#
+# Without ix on PATH the hook exits 0, and the first hook to find that out
+# prints a one-time notice -- only with IX_CLAUDE_HINTS on, where the prompt
+# briefing finds it first and the person sees it. With it off, the hooks that
+# still run by default are the async map requests (ix-ingest.sh, ix-map.sh),
+# and Claude Code hands an async hook's systemMessage to the model on its next
+# turn instead of showing it to the person.
 ix_health_check() {
   local _now _cached _ix_notify_file
   if ! command -v ix >/dev/null 2>&1; then
+    case "${IX_CLAUDE_HINTS:-off}" in on|1|true) ;; *) exit 0 ;; esac
     _ix_notify_file="${IX_STATE_DIR}/unavailable-notified"
     if [ ! -f "$_ix_notify_file" ]; then
       : > "$_ix_notify_file" 2>/dev/null || true
