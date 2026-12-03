@@ -10,7 +10,7 @@ Work through targets methodically. Build the plan incrementally — do not outpu
 
 ### Step 0 — Pro check (optional)
 
-Do not run `ix briefing` — you have already been told. The plugin's
+Do not run `ix briefing`. With `IX_CLAUDE_HINTS=on`, the plugin's
 UserPromptSubmit hook injects an `[ix] Session briefing` once per TTL whenever
 Pro is reachable. Seen one this session? Pro is available; take `activePlans`
 and `activeGoals` from it. If an existing plan already covers this refactor,

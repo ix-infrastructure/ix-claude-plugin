@@ -31,11 +31,11 @@ If the result is empty or returns an error, stop: *"No graph data yet — run `i
 
 ## Pro check
 
-Do not run `ix briefing` — you have already been told. The plugin's
+Do not run `ix briefing`. With `IX_CLAUDE_HINTS=on`, the plugin's
 UserPromptSubmit hook injects an `[ix] Session briefing` once per TTL whenever
 Pro is reachable. Seen one this session? Pro is available; note
 `recentDecisions` from it. Not seen one? Skip every **[Pro]** step. Asking costs
-a whole turn to learn something already in your context.
+a whole turn.
 
 ---
 

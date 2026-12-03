@@ -10,8 +10,8 @@
 # Usage: bash tests/bench_hooks.sh [-n N] [--real] [--on] [--hooks DIR]
 #   -n N        runs per case (default 9)
 #   --real      use the `ix` first on PATH instead of tests/mock-ix.sh
-#   --on        turn on the hooks that are off by default
-#               (IX_GREP_INTERCEPT, IX_EDIT_DEPENDENTS, IX_PRE_EDIT_GATE)
+#   --on        turn on the hooks that are off by default (IX_CLAUDE_HINTS,
+#               IX_GREP_INTERCEPT, IX_EDIT_DEPENDENTS, IX_PRE_EDIT_GATE)
 #   --hooks DIR time the hooks in DIR (e.g. an older checkout, for before/after)
 #
 # Other IX_* switches pass through from the environment. Payloads point at a
@@ -52,7 +52,7 @@ git -C "$PROJECT" -c user.email=bench@example.invalid -c user.name=bench commit 
 BENCH_PATH="$PATH"
 [ "$REAL" -eq 1 ] || BENCH_PATH="${TESTS_DIR}:${PATH}"
 BENCH_ENV=(TMPDIR="${BENCH_TMP}/tmp" IX_LEDGER_MODE=off IX_ERROR_MODE=off PATH="${BENCH_PATH}")
-[ "$ON" -eq 1 ] && BENCH_ENV+=(IX_GREP_INTERCEPT=on IX_EDIT_DEPENDENTS=on IX_PRE_EDIT_GATE=on)
+[ "$ON" -eq 1 ] && BENCH_ENV+=(IX_CLAUDE_HINTS=on IX_GREP_INTERCEPT=on IX_EDIT_DEPENDENTS=on IX_PRE_EDIT_GATE=on)
 
 payload() {  # payload <event> <tool> <tool_input-json>
   jq -cn --arg ev "$1" --arg tool "$2" --argjson ti "$3" --arg cwd "$PROJECT" '

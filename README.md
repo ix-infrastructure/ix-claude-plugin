@@ -15,7 +15,7 @@ Claude + Ix = reasoning engine + persistent code knowledge graph. Skills are cog
 
 Restart Claude Code after installing.
 
-After install, Claude is taught to prefer Ix for structural questions, hooks automatically front-run common search/edit paths with Ix context, and Claude appends a short final `Ix` section when hooks materially helped on that turn.
+After install, the plugin adds nothing to Claude's context by default. Its hooks keep the Ix graph current in the background (a guarded `ix map` after edits and when Claude stops), and its skills are slash commands you type. The hooks that put Ix context in front of Claude, or show you how Ix helped, are opt-in: see [Automatic hooks](#automatic-hooks).
 
 ## Requirements
 
@@ -31,7 +31,7 @@ sudo apt install jq ripgrep
 brew install jq ripgrep
 ```
 
-**Ix Pro** is optional. All skills and hooks work with basic Ix. Pro adds session briefing injection (goals, bugs, decisions) via the `ix-briefing.sh` hook.
+**Ix Pro** is optional. All skills and hooks work with basic Ix. Pro adds session briefing injection (goals, bugs, decisions) via the `ix-briefing.sh` hook, when it is on (`IX_CLAUDE_HINTS=on`).
 
 ## Skills
 
@@ -68,18 +68,18 @@ Skills that delegate deeper work launch `ix-explorer` with a role brief that sit
 
 | Trigger | Hook | Default | Effect |
 |---------|------|---------|--------|
-| User sends any prompt | `UserPromptSubmit` → `ix-briefing.sh` | on | Injects session briefing (goals, bugs, decisions) once per 10 min — **requires Ix Pro**, and nothing when none are on record. On a session's first task-sized prompt, also the files Ix trusts as starting points for it (`ix context --from-issue - --lean`; `IX_ISSUE_START=off` to disable). `IX_BRIEFING_TOOL_HINT=on` ends those starting points with one line naming `ix callers` / `ix impact` / `ix locate` (off by default). Can also ask Claude to append a short final `Ix` section (`IX_ANNOTATE_CHANNEL`) |
+| User sends any prompt | `UserPromptSubmit` → `ix-briefing.sh` | off: `IX_CLAUDE_HINTS=on` | Injects session briefing (goals, bugs, decisions) once per 10 min — **requires Ix Pro**, and nothing when none are on record. On a session's first task-sized prompt, also the files Ix trusts as starting points for it (`ix context --from-issue - --lean`; `IX_ISSUE_START=off` to disable). `IX_BRIEFING_TOOL_HINT=on` ends those starting points with one line naming `ix callers` / `ix impact` / `ix locate` (off by default). Can also ask Claude to append a short final `Ix` section (`IX_ANNOTATE_CHANNEL`) |
 | Claude runs `Grep` or `Glob` | `PreToolUse` → `ix-intercept.sh` | off: `IX_GREP_INTERCEPT=on` (or `IX_BLOCK_ON_HIGH_CONFIDENCE=1`) | Grep naming one definition: where it is defined and its callers at their call sites (`ix locate` + `ix callers`), else silent. Glob with a path: `ix inventory`. When on, costs `ix locate` (+ `ix callers` on a match) before every symbol-like Grep (`ix text` only when `IX_BLOCK_ON_HIGH_CONFIDENCE=1` denies it) and `ix inventory` before most Globs with a path; it rarely names something the search does not find itself |
 | Claude runs `Bash` with grep/rg | `PreToolUse` → `ix-bash.sh` | off: `IX_GREP_INTERCEPT=on` | Extracts the pattern; if it names one definition, adds where it is defined and its callers, else silent. When on, costs one `ix locate` before every shell grep |
 | Claude edits a file | `PreToolUse` → `ix-pre-edit.sh` | off: `IX_PRE_EDIT_GATE=on` | Runs `ix impact` before the edit and warns when the file has many dependents (a count and a risk level). When on, costs one `ix impact` before every edit |
 | Claude edits a file | `PostToolUse` → `ix-ingest.sh` (async) | on | Requests the guarded root map (below); never maps the single file |
 | Claude edits, by tool or through `Bash` | `PostToolUse` → `ix-dependents.sh` | off: `IX_EDIT_DEPENDENTS=on` | `ix hook claude-post-edit` (Ix CLI 0.12.1+): from the working tree's diff, the callers, importers and tests of each symbol the edit changed, once per session. When on, costs one `ix hook` after every edit and after every Bash command that may write; a Bash command that can only read (`cat`, `ls`, `git diff`, ...) skips it, except right after a report (`IX_BASH_EDIT_CLASSIFIER=off` runs it after every Bash command) |
-| Claude finishes responding | `Stop` → `ix-annotate.sh` | on | Emits a factual summary of how ix helped on that turn on non-`modelSuffix` channels |
+| Claude finishes responding | `Stop` → `ix-annotate.sh` | off: `IX_CLAUDE_HINTS=on` | Shows you a factual summary of how ix helped on that turn, on non-`modelSuffix` channels; nothing when no hook did |
 | Claude finishes responding | `Stop` → `ix-map.sh` (async) | on | Guarded `ix map <root> --silent`: git root of the session's cwd (not `$HOME`), already-mapped projects only, debounced per root, detached |
 
-The hooks that are off by default block the tool call while they run, and what they say rarely changes what Claude does next. Off, each exits on its first lines (no ix call, no jq, nothing printed). To turn one back on, set its switch in the environment Claude Code starts in, e.g. `export IX_EDIT_DEPENDENTS=on`.
+By default the only hooks that do anything are `ix-ingest.sh` and `ix-map.sh`, which run in the background and print nothing. Every hook that adds text to Claude's context is off: in paired benchmark runs, Claude Code with the plugin as it shipped before (briefing and Stop summary on by default) cost more than Claude Code without it, with no change in the quality of the work. The other off-by-default hooks also block the tool call while they run, and what they say rarely changes what Claude does next. Off, each exits on its first lines (no ix call, no jq, nothing printed). To turn hooks back on, set their switch in the environment Claude Code starts in: `export IX_CLAUDE_HINTS=on` (or `1`) for the prompt briefing and the Stop summary, exactly as they were on by default; `export IX_EDIT_DEPENDENTS=on` and the others above for one hook each.
 
-All hooks bail silently if `ix` is not in PATH or the backend is unreachable.
+All hooks bail silently if `ix` is not in PATH or the backend is unreachable; with `IX_CLAUDE_HINTS=on`, the first one to find no `ix` tells you so, once.
 
 ## Files the plugin writes
 

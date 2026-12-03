@@ -56,10 +56,11 @@ export TMPDIR="${ROOT_TMP}/tmp"
 export IX_ENDPOINT="http://127.0.0.1:1"
 export IX_NO_UPDATE_CHECK=1
 unset IX_ANNOTATE_MODE IX_ANNOTATE_CHANNEL IX_HOOK_OUTPUT_STYLE IX_BLOCK_ON_HIGH_CONFIDENCE
-# The search hints, the pre-edit warning and the post-edit dependents are off by
-# default; switched on, they run `ix locate`, `ix text`, `ix inventory`,
+# The prompt briefing, the Stop summary, the search hints, the pre-edit warning
+# and the post-edit dependents are off by default; switched on, they run
+# `ix context`, `ix briefing`, `ix locate`, `ix text`, `ix inventory`,
 # `ix impact` and `ix hook`, which this suite exists to check against the CLI.
-export IX_GREP_INTERCEPT=on IX_EDIT_DEPENDENTS=on IX_PRE_EDIT_GATE=on
+export IX_CLAUDE_HINTS=on IX_GREP_INTERCEPT=on IX_EDIT_DEPENDENTS=on IX_PRE_EDIT_GATE=on
 unset IX_BASH_EDIT_CLASSIFIER
 mkdir -p "$HOME" "$TMPDIR"
 
@@ -361,8 +362,12 @@ run_scenario backend
 # debug log's CMD lines come from the library, which the off path never loads,
 # so a wrapper first on PATH logs every ix process the hooks start.
 section "off by default"
-unset IX_GREP_INTERCEPT IX_EDIT_DEPENDENTS IX_PRE_EDIT_GATE
+unset IX_CLAUDE_HINTS IX_GREP_INTERCEPT IX_EDIT_DEPENDENTS IX_PRE_EDIT_GATE
 SESSION="ci-defaults"
+# Fresh plugin state: with a cached Pro answer, even a briefing that is on
+# would run no ix for this prompt.
+export TMPDIR="${ROOT_TMP}/tmp-defaults"
+mkdir -p "$TMPDIR"
 export IX_DEBUG_LOG="${ROOT_TMP}/hooks-defaults.log"
 : > "$IX_DEBUG_LOG"
 _IX_CALLS="${ROOT_TMP}/ix-calls-defaults.log"
@@ -374,13 +379,15 @@ chmod +x "${ROOT_TMP}/ix-spy/ix"
 _PATH_BEFORE_SPY="$PATH"
 export PATH="${ROOT_TMP}/ix-spy:${PATH}"
 for _case in \
+  'ix-briefing.sh|UserPromptSubmit||null' \
+  'ix-annotate.sh|Stop||null' \
   'ix-intercept.sh|PreToolUse|Grep|{"pattern":"computeTotal"}' \
   'ix-intercept.sh|PreToolUse|Glob|{"pattern":"**/*.js","path":"src"}' \
   'ix-bash.sh|PreToolUse|Bash|{"command":"rg computeTotal src"}' \
   'ix-pre-edit.sh|PreToolUse|Edit|{"file_path":"src/math.js","old_string":"a","new_string":"b"}' \
   'ix-dependents.sh|PostToolUse|Bash|{"command":"sed -i s/a/b/ src/math.js"}'; do
   IFS='|' read -r _hook _event _tool _input <<< "$_case"
-  _label="[defaults] ${_hook} ${_tool}: silent, no ix call"
+  _label="[defaults] ${_hook} ${_tool:-${_event}}: silent, no ix call"
   if run_hook "$_label" "$_hook" "$_event" "$(payload "$_event" "$_tool" "$_input")"; then
     if [ -n "$OUT" ]; then fail "$_label" "stdout: ${OUT:0:200}"
     elif [ -s "$_IX_CALLS" ]; then fail "$_label" "ran: ix $(head -1 "$_IX_CALLS")"
@@ -393,6 +400,17 @@ done
   | IX_GREP_INTERCEPT=on timeout 10 bash "${HOOKS_DIR}/ix-intercept.sh" >/dev/null 2>&1) || true
 if [ -s "$_IX_CALLS" ]; then pass "[defaults] the ix spy logs a switched-on hook's calls"
 else fail "[defaults] the ix spy logs a switched-on hook's calls" "no call logged"; fi
+: > "$_IX_CALLS"
+# And so does the briefing under IX_CLAUDE_HINTS=on, given fresh plugin state
+# and a task-sized first prompt.
+mkdir -p "${ROOT_TMP}/tmp-defaults-hints"
+(cd "$PROJECT" && jq -cn --arg cwd "$PROJECT" '{session_id: "ci-defaults-hints", cwd: $cwd,
+    hook_event_name: "UserPromptSubmit",
+    prompt: "computeTotal returns the wrong total for two numbers; fix it"}' \
+  | TMPDIR="${ROOT_TMP}/tmp-defaults-hints" IX_CLAUDE_HINTS=on \
+    timeout 15 bash "${HOOKS_DIR}/ix-briefing.sh" >/dev/null 2>&1) || true
+if [ -s "$_IX_CALLS" ]; then pass "[defaults] the ix spy logs the briefing's calls under IX_CLAUDE_HINTS=on"
+else fail "[defaults] the ix spy logs the briefing's calls under IX_CLAUDE_HINTS=on" "no call logged"; fi
 export PATH="$_PATH_BEFORE_SPY"
 
 # `ix map <root> --silent` only runs once a graph is complete, which needs a

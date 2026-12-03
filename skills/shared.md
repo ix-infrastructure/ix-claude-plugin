@@ -49,14 +49,14 @@ Required flags:
 ## Pro Commands
 
 Pro features require an Ix Pro backend. **Detect it from the session briefing,
-not with a command.** The plugin's UserPromptSubmit hook injects an
-`[ix] Session briefing` once per TTL whenever Pro is reachable and has goals,
-plans, decisions or open bugs on record, so: seen one this session → Pro is
-available; not seen one → there is no Pro, or nothing is on record, and either way
-the Pro steps that read from the briefing have nothing to read: skip them.
+not with a command.** With `IX_CLAUDE_HINTS=on`, the plugin's UserPromptSubmit hook
+injects an `[ix] Session briefing` once per TTL whenever Pro is reachable and has
+goals, plans, decisions or open bugs on record, so: seen one this session → Pro is
+available; not seen one → there is no Pro, nothing is on record, or the hook is
+off (its default), and either way the Pro steps that read from the briefing have
+nothing to read: skip them.
 
-Running `ix briefing` yourself to find out costs a whole turn to learn something
-already in your context. And never append `2>&1` to an `ix` command: it folds the
+Running `ix briefing` yourself to find out costs a whole turn. And never append `2>&1` to an `ix` command: it folds the
 CLI's update notice into stdout, which is how a probe can look like it answered
 when it did not.
 
