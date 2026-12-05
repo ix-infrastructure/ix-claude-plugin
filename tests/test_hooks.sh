@@ -1532,6 +1532,52 @@ fi
 run_hook ix-intercept.sh "${FX_IN}/grep_plain.json" IX_MOCK_CALLERS_FILE="${FX_IX}/callers_none.json"
 assert_additional_context "intercept/a definition nothing calls says so" "the graph has no callers for it"
 
+# Only a callers result may say "no callers". Newer CLIs print an error record
+# on stdout when `ix callers` fails (older ones printed nothing); read as a
+# result it counted 0 callers and the hint said the graph had none. An error
+# record, a record keyed `code`, a bare array, a total that is not a count and
+# a plain-text error line all leave the definition on its own, as an empty
+# stdout does, in both the Grep and the shell-grep hint.
+_CALLERS_DIR=$(mktemp -d -p "${TEST_TMPDIR}")
+_CALLERS_CODE_RECORD="${_CALLERS_DIR}/callers_code_record.json"
+printf '%s\n' '{"code":"backend_unreachable","message":"offline","results":[],"summary":{"total":0}}' > "${_CALLERS_CODE_RECORD}"
+_CALLERS_BARE_ARRAY="${_CALLERS_DIR}/callers_bare_array.json"
+printf '%s\n' '[]' > "${_CALLERS_BARE_ARRAY}"
+_CALLERS_BAD_TOTAL="${_CALLERS_DIR}/callers_bad_total.json"
+printf '%s\n' '{"results":[],"summary":{"total":"none"}}' > "${_CALLERS_BAD_TOTAL}"
+_CALLERS_LLM_LINE="${_CALLERS_DIR}/callers_llm_line.txt"
+printf '%s\n' 'error code=backend_unreachable message="Ix backend not reachable at http://localhost:8090."' > "${_CALLERS_LLM_LINE}"
+_callers_definition_only() {
+  local _label="$1" _hook="$2" _input="$3" _want="$4"; shift 4
+  run_hook "${_hook}" "${_input}" "$@"
+  assert_additional_context "${_label}: definition kept" "${_want}"
+  if printf '%s' "${_OUT}" | grep -qE "no callers|called from"; then
+    fail "${_label}: no callers claim" "got: ${_OUT:0:200}"
+  else
+    pass "${_label}: no callers claim"
+  fi
+}
+for _cal in "${FX_IX}/callers_error_backend.json" "${FX_IX}/callers_error_cli.json" \
+    "${FX_IX}/ambiguous_target.json" "${FX_IX}/unresolved_target_suggestions.json" \
+    "${FX_IX}/workspace_not_mapped.json" "${_CALLERS_CODE_RECORD}" "${_CALLERS_BARE_ARRAY}" \
+    "${_CALLERS_BAD_TOTAL}" "${_CALLERS_LLM_LINE}"; do
+  for _cal_exit in 1 0; do
+    _callers_definition_only "intercept/callers $(basename "${_cal}") exit ${_cal_exit}" \
+      ix-intercept.sh "${FX_IN}/grep_plain.json" "[ix] \`AuthService\` (class) is defined at src/auth.ts" \
+      IX_MOCK_CALLERS_FILE="${_cal}" IX_MOCK_CALLERS_EXIT="${_cal_exit}"
+  done
+done
+# The cases the error record must not change: an empty result still says so,
+# and real callers are still listed, whatever the exit code.
+run_hook ix-intercept.sh "${FX_IN}/grep_plain.json" \
+  IX_MOCK_CALLERS_FILE="${FX_IX}/callers_none.json" IX_MOCK_CALLERS_EXIT=0
+assert_additional_context "intercept/empty callers result says no callers" \
+  "[ix] \`AuthService\` (class) is defined at src/auth.ts:3-20; the graph has no callers for it"
+run_hook ix-intercept.sh "${FX_IN}/grep_plain.json" \
+  IX_MOCK_CALLERS_FILE="${FX_IX}/callers_results.json" IX_MOCK_CALLERS_EXIT=0
+assert_additional_context "intercept/real callers are listed" \
+  "[ix] \`AuthService\` (class) is defined at src/auth.ts:3-20; called from 4 places"
+
 # ix callers failing leaves the definition, which is still news to a Grep.
 run_hook ix-intercept.sh "${FX_IN}/grep_plain.json" \
   IX_MOCK_CALLERS_FILE=/dev/null IX_MOCK_CALLERS_EXIT=1
@@ -1696,6 +1742,17 @@ assert_empty "bash/scored resolution stays silent"
 run_hook ix-bash.sh "${_BASH_GREP_FIXTURE}" IX_MOCK_LOCATE_FILE="${FX_IX}/locate_preferred_kind.json"
 assert_additional_context "bash/preferred-kind resolution answered with definition and callers" \
   "[ix] \`AuthService\` (class) is defined at src/auth.ts:3-20; called from 4 places"
+
+# The shell-grep hint reads callers the same way: an error record on stdout is
+# not "no callers" (see the intercept cases above).
+for _cal in "${FX_IX}/callers_error_backend.json" "${FX_IX}/callers_error_cli.json" "${_CALLERS_LLM_LINE}"; do
+  _callers_definition_only "bash/callers $(basename "${_cal}")" ix-bash.sh "${_BASH_GREP_FIXTURE}" \
+    "[ix] \`AuthService\` (class) is defined at src/auth.ts:3-20" \
+    IX_MOCK_CALLERS_FILE="${_cal}" IX_MOCK_CALLERS_EXIT=1
+done
+run_hook ix-bash.sh "${_BASH_GREP_FIXTURE}" IX_MOCK_CALLERS_FILE="${FX_IX}/callers_none.json"
+assert_additional_context "bash/empty callers result says no callers" \
+  "[ix] \`AuthService\` (class) is defined at src/auth.ts:3-20; the graph has no callers for it"
 
 # An alternation is a grep expression, not a symbol: nothing in the graph is
 # named `a|b`, so the two ix calls could only come back empty. It must be
