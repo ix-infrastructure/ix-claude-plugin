@@ -175,7 +175,7 @@ ix subsystems --format llm
 ix subsystems --list --format llm
 ```
 
-**Pro check:** do not run `ix briefing` — you have already been told. The
+**Pro check:** do not run `ix briefing`. With `IX_CLAUDE_HINTS=on` (off by default), the
 plugin's UserPromptSubmit hook injects an `[ix] Session briefing` once per TTL
 whenever Pro is reachable. Seen one this session? Pro is available; take
 `activeGoals`, `recentDecisions` and `recentChanges` from it. Not seen one? Skip
@@ -201,11 +201,11 @@ If ambiguous, resolve it before proceeding.
 
 **Phase 1 reuse:** Before running Phase 1 commands, check whether subsystem and rank data is already present in context from a prior `/ix-understand` run in this session. If `ix subsystems` results and rank results are already available, skip those Phase 1 commands and use the cached data directly — do not re-run them.
 
-**Step 1 — Per-system agents:** From the Phase 1 rank results, select the top systems by importance (cap at 5). For each, spawn one `ix-explorer` agent (Agent tool, `subagent_type: "ix-memory:ix-explorer"`) in the background, with the system-explorer role brief (in the `ix-understand` skill directory, beside this one) at the start of its prompt:
+**Step 1 — Per-system agents:** From the Phase 1 rank results, select the top systems by importance (cap at 5). For each, spawn one general-purpose subagent (Agent tool, `subagent_type: "general-purpose"`) in the background, with the system-explorer role brief (in the `ix-understand` skill directory, beside this one) at the start of its prompt:
 
 > Task template: *"Role brief: Read `${CLAUDE_SKILL_DIR}/../ix-understand/system-explorer-brief.md` before anything else and follow it. Build a complete architectural mental model of `$SYSTEM` within `$TARGET`. Focus on: (1) internal module structure and responsibilities, (2) the most important and most-coupled components, (3) main execution flows within this subsystem, (4) outbound dependencies and shared interfaces with other subsystems. Return structured findings with: a one-paragraph subsystem summary, top 5 important modules with roles, key internal flows, and coupling risks."*
 
-**Step 2 — Cross-cutting agent:** Immediately after spawning the per-system agents, spawn one additional `ix-explorer` agent, with the same role brief, for cross-system concerns:
+**Step 2 — Cross-cutting agent:** Immediately after spawning the per-system agents, spawn one additional general-purpose subagent, with the same role brief, for cross-system concerns:
 
 > Task: *"Role brief: Read `${CLAUDE_SKILL_DIR}/../ix-understand/system-explorer-brief.md` before anything else and follow it. In the `$TARGET` codebase, identify only what crosses subsystem boundaries: (1) shared types, base classes, and utilities used across multiple subsystems, (2) cross-system execution flows and handoff points, (3) infrastructure or platform services that multiple systems depend on, (4) god-modules or highly-central components visible from the dependency graph. Do NOT explore individual subsystems in depth — focus exclusively on cross-cutting structure. Return structured findings."*
 

@@ -18,7 +18,7 @@ Strip `--save` and any following path token from `$ARGUMENTS` before resolving t
 
 ## Pro check (optional)
 
-Do not run `ix briefing` — you have already been told. The plugin's
+Do not run `ix briefing`. With `IX_CLAUDE_HINTS=on` (off by default), the plugin's
 UserPromptSubmit hook injects an `[ix] Session briefing` once per TTL whenever
 Pro is reachable. Seen one this session? Pro is available; read `activePlans` and `activeGoals` from it.
 Not seen one? Skip every **[Pro]** step. Asking costs a whole turn to learn
@@ -55,7 +55,7 @@ Rank targets by risk level: critical > high > medium > low.
 1. From Phase 2 results: does any target have **dependents > 20**?
 2. If not already known, run `ix subsystems --format llm` (reads cached data — cheap) and check if any non-low-risk target's region has **coupling > 5**
 3. If either condition is true:
-   - Spawn the `ix-explorer` agent (Agent tool, `subagent_type: "ix-memory:ix-explorer"`) with pre-filled context. Start its prompt with **Role brief:** Read `${CLAUDE_SKILL_DIR}/refactor-planner-brief.md` before anything else and follow it. Then pass:
+   - Spawn a general-purpose subagent (Agent tool, `subagent_type: "general-purpose"`) with pre-filled context. Start its prompt with **Role brief:** Read `${CLAUDE_SKILL_DIR}/refactor-planner-brief.md` before anything else and follow it. Then pass:
      - **TARGETS**: the resolved symbol list from Phase 1
      - **RISK_TABLE**: the ranked table from Phase 2 (agent skips its own Steps 1–3)
      - **SUBSYSTEMS**: subsystems output from step 2

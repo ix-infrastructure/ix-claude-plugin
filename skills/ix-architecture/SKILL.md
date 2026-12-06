@@ -31,7 +31,7 @@ If the result is empty or returns an error, stop: *"No graph data yet — run `i
 
 ## Pro check
 
-Do not run `ix briefing` — you have already been told. The plugin's
+Do not run `ix briefing`. With `IX_CLAUDE_HINTS=on` (off by default), the plugin's
 UserPromptSubmit hook injects an `[ix] Session briefing` once per TTL whenever
 Pro is reachable. Seen one this session? Pro is available; note
 `recentDecisions` from it. Not seen one? Skip every **[Pro]** step. Asking costs
@@ -79,7 +79,7 @@ Filter to scope if `$ARGUMENTS` was provided. Store as `SMELLS`.
 - A `god-module` smell is present
 - Any smell has `crosscut_score > 0.1`
 
-→ Spawn the **ix-explorer** agent (Agent tool, `subagent_type: "ix-memory:ix-explorer"`). Start its prompt with **Role brief:** Read `${CLAUDE_SKILL_DIR}/architecture-auditor-brief.md` before anything else and follow it. Pass `SUBSYSTEMS` and `SMELLS` directly in the agent prompt so it can skip its own Steps 1–4 (subsystem + smell collection). Include the scope from `$ARGUMENTS`. Relay the agent's complete output to the user, then skip to the **[Pro] Cross-reference decisions** step.
+→ Spawn a general-purpose subagent (Agent tool, `subagent_type: "general-purpose"`). Start its prompt with **Role brief:** Read `${CLAUDE_SKILL_DIR}/architecture-auditor-brief.md` before anything else and follow it. Pass `SUBSYSTEMS` and `SMELLS` directly in the agent prompt so it can skip its own Steps 1–4 (subsystem + smell collection). Include the scope from `$ARGUMENTS`. Relay the agent's complete output to the user, then skip to the **[Pro] Cross-reference decisions** step.
 
 ---
 

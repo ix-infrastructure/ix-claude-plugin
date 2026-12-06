@@ -34,7 +34,9 @@ source "${_IX_LIB_DIR}/../ix-lib.sh"
 source "${_IX_LIB_DIR}/../ix-ledger.sh" 2>/dev/null || true
 
 # ── Plugin env defaults (override via shell env) ──────────────────────────────
-IX_ANNOTATE_MODE="${IX_ANNOTATE_MODE:-brief}"                   # off | brief | debug | verbose
+# Off by default: the attribution instruction and the Stop summary are opt-in
+# (CLAUDE.md, "Output contract").
+IX_ANNOTATE_MODE="${IX_ANNOTATE_MODE:-off}"                     # off | brief | debug | verbose
 # systemMessage goes to the person; additionalContext goes into the model's
 # context window. `both` (and `modelSuffix`) add a ~0.9 KB per-prompt
 # instruction from ix-briefing.sh asking the model to write an attribution

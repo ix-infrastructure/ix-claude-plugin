@@ -17,16 +17,20 @@ FAIL_COUNT=0
 TEST_TMPDIR=$(mktemp -d)
 trap 'rm -rf "${TEST_TMPDIR}"' EXIT
 
-# The search hints (ix-bash.sh, ix-intercept.sh), the pre-edit warning and the
-# post-edit dependents are off by default. Every case below runs them switched
-# on, where they must behave exactly as they did when they were always on; the
-# "off by default" section turns the switches back off (_switches_default).
+# The search hints (ix-bash.sh, ix-intercept.sh), the pre-edit warning, the
+# post-edit dependents, the Pro session briefing (IX_CLAUDE_HINTS) and the
+# attribution instruction / summary (IX_ANNOTATE_MODE) are off by default. Every
+# case below runs them switched on, where they must behave as they did when they
+# were on by default; the "off by default" and "zero prefix" sections turn the
+# switches back off (_switches_default).
 _switches_on() {
   export IX_GREP_INTERCEPT=on IX_EDIT_DEPENDENTS=on IX_PRE_EDIT_GATE=on
+  export IX_CLAUDE_HINTS=on IX_ANNOTATE_MODE=brief
   unset IX_BASH_EDIT_CLASSIFIER
 }
 _switches_default() {
   unset IX_GREP_INTERCEPT IX_EDIT_DEPENDENTS IX_PRE_EDIT_GATE IX_BASH_EDIT_CLASSIFIER
+  unset IX_CLAUDE_HINTS IX_ANNOTATE_MODE IX_ANNOTATE_CHANNEL IX_ISSUE_START
 }
 _switches_on
 
@@ -646,7 +650,10 @@ _OUT=$(env \
   IX_ANNOTATE_CHANNEL="modelSuffix" \
   PATH="${TESTS_DIR}:${PATH}" \
   bash "${HOOKS_DIR}/ix-briefing.sh" < "${_USER_PROMPT_FIXTURE}" 2>/dev/null) || _RC=$?
-assert_additional_context "briefing/model-authored annotation persists on fresh cache" "[ix meta] Attribution:"
+# Second prompt, briefing cache fresh, no [ix] lines in it and none sent in the
+# turn before (no ledger record): the attribution instruction would apply to
+# nothing, so it is not sent (it was, on every prompt, before it went opt-in).
+assert_empty "briefing/attribution instruction not sent on a prompt with no [ix] lines"
 
 section "Pro probe"
 
@@ -3774,6 +3781,188 @@ else
 fi
 
 # ═════════════════════════════════════════════════════════════════════════════
+# Zero prefix by default (CLAUDE.md, "Output contract")
+#
+# With every IX_* switch unset and an ix that has rich answers for everything,
+# a default install prints nothing to the model except the session's first
+# starting points, when Ix trusts some. A hook that is off starts no process.
+# ═════════════════════════════════════════════════════════════════════════════
+section "zero prefix by default"
+_switches_default
+
+_ZP_STOP_FIXTURE=$(mktemp -p "${TEST_TMPDIR}" --suffix=.json)
+printf '{"session_id":"zp-stop","cwd":"/nonexistent-zp-repo","hook_event_name":"Stop","stop_hook_active":false}' \
+  > "${_ZP_STOP_FIXTURE}"
+
+# Every registered hook is covered here: a new registration fails this check
+# until it gets a default-silence case below.
+_ZP_COVERED=" ix-briefing.sh ix-ingest.sh ix-dependents.sh ix-annotate.sh ix-map.sh "
+_zp_uncovered=""
+for _h in $(jq -r '.. | .command? // empty' "${HOOKS_DIR}/hooks.json" | sed 's|.*/||' | sort -u); do
+  case "${_ZP_COVERED}" in *" ${_h} "*) ;; *) _zp_uncovered="${_zp_uncovered} ${_h}" ;; esac
+done
+if [ -z "${_zp_uncovered}" ]; then
+  pass "zero/every registered hook has a default-silence case"
+else
+  fail "zero/every registered hook has a default-silence case" "uncovered:${_zp_uncovered}"
+fi
+
+# Default silence, every registered hook, rich mock answers (Pro briefing with
+# goals, trusted start points, callers, impact).
+run_hook ix-briefing.sh "${_USER_PROMPT_FIXTURE}" IX_MOCK_BRIEFING_FILE="${FX_IX}/briefing.txt"
+assert_empty "zero/ix-briefing.sh: short prompt, Pro briefing on record: nothing"
+run_hook ix-ingest.sh "${FX_IN}/edit_high_risk.json"
+assert_empty "zero/ix-ingest.sh: Edit: nothing"
+run_hook ix-ingest.sh "${FX_IN}/write_new_file.json"
+assert_empty "zero/ix-ingest.sh: Write: nothing"
+run_hook ix-dependents.sh "${FX_IN}/edit_high_risk.json"
+assert_empty "zero/ix-dependents.sh: Edit: nothing"
+run_hook ix-dependents.sh "${_DEP_BASH_FIXTURE}"
+assert_empty "zero/ix-dependents.sh: Bash edit: nothing"
+run_hook ix-annotate.sh "${_ZP_STOP_FIXTURE}"
+assert_empty "zero/ix-annotate.sh: Stop: nothing"
+run_hook ix-map.sh "${_ZP_STOP_FIXTURE}"
+assert_empty "zero/ix-map.sh: Stop: nothing"
+
+# The one default-on output: starting points on the session's first task-sized
+# prompt, alone -- no session briefing, no attribution instruction -- and
+# nothing on the prompts after it.
+_ZP_START_FIXTURE=$(mktemp -p "${TEST_TMPDIR}" --suffix=.json)
+printf '{"session_id":"zp-start","prompt":"AuthService.login rejects valid tokens after the session refresh; fix it so refreshed sessions can log in"}' \
+  > "${_ZP_START_FIXTURE}"
+_ZP_STATE=$(mktemp -d -p "${TEST_TMPDIR}")
+zp_prompt() {
+  local _fx="$1"; shift
+  _RC=0
+  _OUT=$(env TMPDIR="${_ZP_STATE}" IX_HEALTH_CACHE="${_ZP_STATE}/ix-healthy" \
+    IX_LEDGER_MODE="off" IX_ERROR_MODE="off" "$@" PATH="${TESTS_DIR}:${PATH}" \
+    bash "${HOOKS_DIR}/ix-briefing.sh" < "${_fx}" 2>/dev/null) || _RC=$?
+  _HOOK_EVENT="UserPromptSubmit"
+  check_host_schema "ix-briefing.sh zero prefix${*:+ $*}"
+}
+zp_prompt "${_ZP_START_FIXTURE}" IX_MOCK_BRIEFING_FILE="${FX_IX}/briefing.txt"
+assert_additional_context "zero/first task prompt: starting points" "[ix] Starting points for this task"
+_zp_ctx=$(printf '%s' "${_OUT}" | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null)
+if [[ "${_zp_ctx}" == *"Session briefing"* ]] || [[ "${_zp_ctx}" == *"[ix meta]"* ]]; then
+  fail "zero/first task prompt: starting points only" "got: ${_zp_ctx:0:200}"
+else
+  pass "zero/first task prompt: starting points only"
+fi
+for _n in 2 3; do
+  zp_prompt "${_ZP_START_FIXTURE}" IX_MOCK_BRIEFING_FILE="${FX_IX}/briefing.txt"
+  assert_empty "zero/prompt ${_n} of the session: nothing"
+done
+
+# No attribution by default: three prompts in one session with no [ix] output
+# print nothing (each used to carry the attribution instruction).
+for _n in 1 2 3; do
+  zp_prompt "${_USER_PROMPT_FIXTURE}" IX_MOCK_BRIEFING_FILE="${FX_IX}/briefing.txt"
+  assert_empty "zero/no attribution instruction by default (prompt ${_n})"
+done
+
+# Not confident, failed, slow or not an answer: silent.
+_ZP_NC=0
+zp_case() {
+  local _name="$1"; shift
+  _ZP_NC=$(( _ZP_NC + 1 ))
+  local _fx; _fx=$(mktemp -p "${TEST_TMPDIR}" --suffix=.json)
+  printf '{"session_id":"zp-nc-%s","prompt":"AuthService.login rejects valid tokens after the session refresh; fix it so refreshed sessions can log in"}' \
+    "${_ZP_NC}" > "${_fx}"
+  run_hook ix-briefing.sh "${_fx}" "$@"
+  assert_empty "zero/${_name}"
+}
+zp_case "Ix trusts no starting point: nothing" IX_MOCK_CONTEXT_FILE="${FX_IX}/context_lean_none.txt"
+zp_case "ix fails: nothing" IX_MOCK_FAIL=1
+zp_case "ix times out: nothing" IX_MOCK_SLEEP=3 IX_MOCK_SLEEP_ON=context IX_ISSUE_START_TIMEOUT=1
+zp_case "backend down (error record on stdout): nothing" IX_MOCK_CONTEXT_FILE="${FX_IX}/callers_error_backend.json"
+zp_case "CLI error record on stdout: nothing" IX_MOCK_CONTEXT_FILE="${FX_IX}/callers_error_cli.json"
+_ZP_ERR_TEXT=$(mktemp -p "${TEST_TMPDIR}")
+printf 'error code=backend_unreachable message=Ix backend not reachable\n' > "${_ZP_ERR_TEXT}"
+zp_case "error line in llm format: nothing" IX_MOCK_CONTEXT_FILE="${_ZP_ERR_TEXT}"
+
+# ix missing: no "ix not found" text by default, from any hook; and never from
+# an async hook, even with IX_CLAUDE_HINTS on (Claude Code hands an async hook's
+# systemMessage to the model).
+zp_no_ix() {
+  local _hook="$1" _fx="$2"; shift 2
+  local _t; _t=$(mktemp -d -p "${TEST_TMPDIR}")
+  _RC=0
+  _OUT=$(env TMPDIR="${_t}" IX_HEALTH_CACHE="${_t}/ix-healthy" IX_LEDGER_MODE="off" \
+    IX_ERROR_MODE="off" "$@" PATH="${_NO_IX_PATH}" bash "${HOOKS_DIR}/${_hook}" < "${_fx}" 2>/dev/null) || _RC=$?
+}
+zp_no_ix ix-briefing.sh "${_ZP_START_FIXTURE}"
+assert_empty "zero/no ix: ix-briefing.sh prints nothing by default"
+zp_no_ix ix-ingest.sh "${FX_IN}/edit_high_risk.json"
+assert_empty "zero/no ix: ix-ingest.sh prints nothing by default"
+zp_no_ix ix-map.sh "${_ZP_STOP_FIXTURE}"
+assert_empty "zero/no ix: ix-map.sh prints nothing by default"
+zp_no_ix ix-ingest.sh "${FX_IN}/edit_high_risk.json" IX_CLAUDE_HINTS=on
+assert_empty "zero/no ix: async ix-ingest.sh prints nothing even with IX_CLAUDE_HINTS=on"
+zp_no_ix ix-map.sh "${_ZP_STOP_FIXTURE}" IX_CLAUDE_HINTS=on
+assert_empty "zero/no ix: async ix-map.sh prints nothing even with IX_CLAUDE_HINTS=on"
+zp_no_ix ix-briefing.sh "${_ZP_START_FIXTURE}" IX_CLAUDE_HINTS=on
+if printf '%s' "${_OUT}" | jq -e '.systemMessage' >/dev/null 2>&1; then
+  pass "zero/no ix: sync ix-briefing.sh keeps the notice with IX_CLAUDE_HINTS=on"
+else
+  fail "zero/no ix: sync ix-briefing.sh keeps the notice with IX_CLAUDE_HINTS=on" "got: ${_OUT:0:120}"
+fi
+
+# Off means no process: no ix, no jq, no library.
+off_case "zero/off: ix-annotate.sh by default" ix-annotate.sh "${_ZP_STOP_FIXTURE}"
+off_case "zero/off: ix-annotate.sh with IX_ANNOTATE_MODE=off" ix-annotate.sh "${_ZP_STOP_FIXTURE}" IX_ANNOTATE_MODE=off
+off_case "zero/off: ix-briefing.sh with IX_ISSUE_START=off and nothing opted in" ix-briefing.sh "${_ZP_START_FIXTURE}" IX_ISSUE_START=off
+off_case "zero/off: ix-dependents.sh by default" ix-dependents.sh "${FX_IN}/edit_high_risk.json"
+
+# Opt-in attribution (IX_ANNOTATE_MODE=brief): only on a prompt that follows a
+# turn in which a hook sent [ix] lines (a new ledger record for the session),
+# never on a fresh prompt.
+_ZP_HOME=$(mktemp -d -p "${TEST_TMPDIR}")
+_ZP_ATTR_STATE=$(mktemp -d -p "${TEST_TMPDIR}")
+_ZP_ATTR_FIXTURE=$(mktemp -p "${TEST_TMPDIR}" --suffix=.json)
+printf '{"session_id":"zp-attr","prompt":"and now?"}' > "${_ZP_ATTR_FIXTURE}"
+zp_attr() {
+  _RC=0
+  _OUT=$(env HOME="${_ZP_HOME}" TMPDIR="${_ZP_ATTR_STATE}" IX_HEALTH_CACHE="${_ZP_ATTR_STATE}/ix-healthy" \
+    IX_LEDGER_MODE="on" IX_ERROR_MODE="off" IX_ANNOTATE_MODE="brief" IX_ANNOTATE_CHANNEL="modelSuffix" "$@" PATH="${TESTS_DIR}:${PATH}" \
+    bash "${HOOKS_DIR}/ix-briefing.sh" < "${_ZP_ATTR_FIXTURE}" 2>/dev/null) || _RC=$?
+  _HOOK_EVENT="UserPromptSubmit"
+  check_host_schema "ix-briefing.sh opt-in attribution${*:+ $*}"
+}
+zp_attr
+assert_empty "zero/opt-in attribution: not on a fresh prompt"
+mkdir -p "${_ZP_HOME}/.local/share/ix/plugin/ledger"
+jq -cn '{ts:"2026-12-05T00:00:00Z", turn_id:"zp-attr", hook_event:"PreToolUse", tool:"Grep", ctx_chars:40}' \
+  >> "${_ZP_HOME}/.local/share/ix/plugin/ledger/ledger.jsonl"
+zp_attr
+assert_additional_context "zero/opt-in attribution: after a turn with [ix] lines" "[ix meta] Attribution:"
+zp_attr
+assert_empty "zero/opt-in attribution: not again without new [ix] lines"
+jq -cn '{ts:"2026-12-05T00:00:01Z", turn_id:"other-session", hook_event:"PreToolUse", tool:"Grep", ctx_chars:40}' \
+  >> "${_ZP_HOME}/.local/share/ix/plugin/ledger/ledger.jsonl"
+zp_attr
+assert_empty "zero/opt-in attribution: another session's [ix] lines don't count"
+
+# Opt-in Pro briefing (IX_CLAUDE_HINTS=on) is the briefing as before.
+run_hook ix-briefing.sh "${_USER_PROMPT_FIXTURE}" IX_CLAUDE_HINTS=on IX_MOCK_BRIEFING_FILE="${FX_IX}/briefing.txt"
+assert_additional_context "zero/IX_CLAUDE_HINTS=on: Pro session briefing" "[ix] Session briefing:"
+for _v in 1 true; do
+  run_hook ix-briefing.sh "${_USER_PROMPT_FIXTURE}" IX_CLAUDE_HINTS="${_v}" IX_MOCK_BRIEFING_FILE="${FX_IX}/briefing.txt"
+  assert_additional_context "zero/IX_CLAUDE_HINTS=${_v}: Pro session briefing" "[ix] Session briefing:"
+done
+for _v in off 0 no; do
+  run_hook ix-briefing.sh "${_USER_PROMPT_FIXTURE}" IX_CLAUDE_HINTS="${_v}" IX_MOCK_BRIEFING_FILE="${FX_IX}/briefing.txt"
+  assert_empty "zero/IX_CLAUDE_HINTS=${_v}: no briefing"
+done
+
+# Static prefix guard runs here too (CI runs it as its own step).
+if bash "${TESTS_DIR}/prefix_budget.sh" >/dev/null 2>&1; then
+  pass "zero/tests/prefix_budget.sh passes"
+else
+  fail "zero/tests/prefix_budget.sh passes" "$(bash "${TESTS_DIR}/prefix_budget.sh" 2>&1 | grep FAIL | head -3 | tr '\n' ';')"
+fi
+_switches_on
+
+# ═════════════════════════════════════════════════════════════════════════════
 # hook registry — no dead hooks, no dead switches
 #
 # Every hooks/*.sh is either registered in hooks/hooks.json, a library the
@@ -3786,7 +3975,10 @@ section "hook registry"
 
 # Sourced by the hooks (ix-errors.sh, ix-lib.sh, ix-ledger.sh) or run by hand
 # (ix-report.sh, documented in IX_CLAUDE_PLUGIN_OVERVIEW.md).
-_NOT_REGISTERED_OK=" ix-errors.sh ix-lib.sh ix-ledger.sh ix-report.sh "
+# ix-intercept.sh, ix-bash.sh and ix-pre-edit.sh are opt-in: a person registers
+# them by hand (README, "Opt-in hooks"), so a default install starts no process
+# per Grep, Glob, Bash or Edit call.
+_NOT_REGISTERED_OK=" ix-errors.sh ix-lib.sh ix-ledger.sh ix-report.sh ix-intercept.sh ix-bash.sh ix-pre-edit.sh "
 _registered=$(jq -r '.hooks[][].hooks[].command' "${HOOKS_DIR}/hooks.json" 2>/dev/null \
   | sed 's|.*/hooks/||' | sort -u)
 if [ -z "${_registered}" ]; then
