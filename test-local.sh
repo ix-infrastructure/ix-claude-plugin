@@ -58,7 +58,7 @@ echo ""
 echo "── Syncing dev repo → plugin cache ──"
 
 rsync -a --delete "$REPO/skills/"  "$CACHE/skills/"  && ok "skills/ synced"
-rsync -a --delete "$REPO/agents/"  "$CACHE/agents/"  && ok "agents/ synced"
+rm -rf "$CACHE/agents" && ok "agents/ removed (the plugin ships none)"
 rsync -a          "$REPO/hooks/"   "$CACHE/hooks/"   && ok "hooks/ synced"
 cp "$REPO/.claude-plugin/plugin.json"      "$CACHE/.claude-plugin/plugin.json"      && ok "plugin.json synced"
 cp "$REPO/.claude-plugin/marketplace.json" "$CACHE/.claude-plugin/marketplace.json" && ok "marketplace.json synced"
@@ -92,13 +92,8 @@ for skill in ix-search ix-explain ix-trace ix-smells ix-depends ix-subsystems ix
 done
 
 echo ""
-echo "  Agents:"
-for agent in ix-explorer; do
-  [ -f "$CACHE/agents/$agent.md" ] && ok "$agent" || fail "missing: agents/$agent.md"
-done
-for f in "$CACHE"/agents/*.md; do
-  [ "$(basename "$f")" = "ix-explorer.md" ] || fail "unexpected agent: agents/$(basename "$f")"
-done
+echo "  Agents (none: each one's description is listed in every model call):"
+[ ! -d "$CACHE/agents" ] && ok "no agents/" || fail "unexpected agents/ in the plugin cache"
 
 echo ""
 echo "  Skills hidden from the model:"

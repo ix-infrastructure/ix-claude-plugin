@@ -106,28 +106,12 @@ jobs:
           exit $FAIL
 
       # Every agent's description is listed in every model call too, so the
-      # plugin ships exactly one; skills hand it a role brief instead.
-      - name: Validate expected agents
-        run: |
-          echo "── Agents ──"
-          FAIL=0
-          EXPECTED="ix-explorer"
-          for agent in $EXPECTED; do
-            if [ -f "agents/$agent.md" ]; then
-              echo "  [ok] $agent"
-            else
-              echo "  [FAIL] missing: agents/$agent.md"
-              FAIL=1
-            fi
-          done
-          for f in agents/*.md; do
-            [ -e "$f" ] || continue
-            case " $EXPECTED " in
-              *" $(basename "$f" .md) "*) ;;
-              *) echo "  [FAIL] unexpected agent: $f"; FAIL=1 ;;
-            esac
-          done
-          exit $FAIL
+      # plugin ships none; skills start a general-purpose subagent with a role
+      # brief instead. tests/prefix_budget.sh checks this and the rest of the
+      # fixed prompt cost (skills hidden, no MCP, no SessionStart, opt-in
+      # per-prompt text).
+      - name: Prefix budget (no fixed prompt cost)
+        run: bash tests/prefix_budget.sh
 
       - name: Validate hooks
         run: |

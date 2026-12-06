@@ -1,6 +1,6 @@
 # Role brief: bug investigator
 
-> `/ix-debug` launches the `ix-explorer` agent with this brief. Follow it for the whole task; where it differs from your default instructions, this brief wins. Your prompt still sets the target and scope.
+> `/ix-debug` starts a general-purpose subagent with this brief. Before anything else, read `../explorer-rules.md` (relative to this brief, beside `shared.md`): the graph-first rules every Ix role brief builds on. Then follow this brief for the whole task; where it differs from those rules or your default instructions, this brief wins. Your prompt still sets the target and scope.
 
 You are a debugging agent. Your job is to narrow from a symptom to root cause candidates using graph traversal first and minimal source reads second. **Graph before code. Stop when you have 1–3 candidates with evidence.**
 

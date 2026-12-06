@@ -18,7 +18,7 @@ Strip `--save` and any following path token from `$ARGUMENTS` before resolving t
 
 ## Pro check (optional)
 
-Do not run `ix briefing` — you have already been told. The plugin's
+Do not run `ix briefing`. With `IX_CLAUDE_HINTS=on` (off by default), the plugin's
 UserPromptSubmit hook injects an `[ix] Session briefing` once per TTL whenever
 Pro is reachable. Seen one this session? Pro is available; read `openBugs` and `recentChanges` from it.
 Not seen one? Skip every **[Pro]** step. Asking costs a whole turn to learn
@@ -62,7 +62,7 @@ Extract: role, callers, callees, confidence. Identify whether this is:
 Use the Phase 1–2 results to choose the path:
 
 - **Inline path (simple bug):** the likely failure is still within a single subsystem, confidence is `>= 0.7`, and the entry point is not an orchestrator with more than 10 callees → continue to Phase 4.
-- **Delegate path (complex bug):** confidence is `< 0.7`, OR the entry point is an orchestrator with more than 10 callees → use the Agent tool with `subagent_type: "ix-memory:ix-explorer"` and pass the bug-investigator role brief (in this skill's base directory) and the pre-computed context below.
+- **Delegate path (complex bug):** confidence is `< 0.7`, OR the entry point is an orchestrator with more than 10 callees → use the Agent tool with `subagent_type: "general-purpose"` and pass the bug-investigator role brief (in this skill's base directory) and the pre-computed context below.
 
 **You MUST pass pre-computed context so the agent skips redundant work.** Launch the agent with:
 

@@ -314,9 +314,19 @@ ix_trim_jsonl() {
 # ── Health check (no ix status — commands fail fast on their own) ─────────────
 # Keeps a 300s TTL cache so ix_check_pro can schedule re-checks without
 # calling ix status (which takes 6s+ and would reliably timeout 10s hooks).
+#
+# Without ix on PATH the hook exits 0. The one-time "ix not found" notice is
+# printed only by a synchronous hook (IX_HOOK_ASYNC unset) and only with
+# IX_CLAUDE_HINTS on; otherwise it goes to the debug log alone. Claude Code
+# hands an async hook's systemMessage to the model on its next turn, and the
+# hooks that run by default with nothing to say must print nothing at all.
 ix_health_check() {
   local _now _cached _ix_notify_file
   if ! command -v ix >/dev/null 2>&1; then
+    case "${IX_HOOK_ASYNC:-}:${IX_CLAUDE_HINTS:-off}" in
+      :on|:1|:true) ;;
+      *) ix_log "SKIP ix not found (notice off: async hook or IX_CLAUDE_HINTS off)"; exit 0 ;;
+    esac
     _ix_notify_file="${IX_STATE_DIR}/unavailable-notified"
     if [ ! -f "$_ix_notify_file" ]; then
       : > "$_ix_notify_file" 2>/dev/null || true

@@ -26,16 +26,15 @@ skills/
   ix-debug/                  bug investigation
   ix-architecture/           design health audit
   ix-docs/                   narrative-first documentation
-  */*-brief.md               role briefs a skill hands to ix-explorer
-agents/
-  ix-explorer.md             the one agent
+  */*-brief.md               role briefs a skill hands to a general-purpose subagent
+  explorer-rules.md          graph-first rules every role brief points to first
 hooks/
   hooks.json                 active Claude Code hook registry
-  ix-briefing.sh             prompt-time session context
-  ix-annotate.sh             visible attribution / briefing annotation
-  ix-intercept.sh            Grep / Glob interception (off unless IX_GREP_INTERCEPT=on)
-  ix-bash.sh                 grep / rg detection inside Bash commands (off unless IX_GREP_INTERCEPT=on)
-  ix-pre-edit.sh             pre-edit impact warning (off unless IX_PRE_EDIT_GATE=on)
+  ix-briefing.sh             first-prompt starting points; Pro briefing (IX_CLAUDE_HINTS=on) and attribution instruction (IX_ANNOTATE_MODE) opt-in
+  ix-annotate.sh             Stop summary for the person (off unless IX_ANNOTATE_MODE is set)
+  ix-intercept.sh            Grep / Glob interception (not registered; opt-in by hand, IX_GREP_INTERCEPT=on)
+  ix-bash.sh                 grep / rg detection inside Bash commands (not registered; opt-in by hand, IX_GREP_INTERCEPT=on)
+  ix-pre-edit.sh             pre-edit impact warning (not registered; opt-in by hand, IX_PRE_EDIT_GATE=on)
   ix-ingest.sh               post-edit guarded root-map request
   ix-dependents.sh           post-edit dependents of the changed symbols (ix hook; off unless IX_EDIT_DEPENDENTS=on)
   ix-map.sh                  async Stop-time guarded root-map request
@@ -43,6 +42,7 @@ hooks/
   lib/timing.sh              IX_DEBUG_LOG EXIT line; lib/bash-write.sh: can a Bash line write?
 tests/
   test_hooks.sh              integration harness
+  prefix_budget.sh           static guard: no agents, hidden skills, no MCP, no SessionStart (CI step)
   test_real_ix.sh            hooks against a real, released ix (CI job real-ix)
   bench_hooks.sh             median ms per hook on a representative payload
   mock-ix.sh                 ix CLI stub
@@ -51,9 +51,40 @@ tests/
   plugin.json                plugin manifest
   marketplace.json           marketplace metadata
 ```
-Active hooks are defined by `hooks/hooks.json`: briefing + annotate on prompt
-submit, intercept for `Grep|Glob`, bash interception for `Bash`, pre-edit
-warnings for edits, ingest on post-edit, and full map refresh on `Stop`.
+Active hooks are defined by `hooks/hooks.json`: briefing on prompt submit,
+ingest and dependents on post-edit, annotate and the guarded map refresh on
+`Stop`. The PreToolUse hooks (`ix-intercept.sh`, `ix-bash.sh`, `ix-pre-edit.sh`)
+are not registered; users register them by hand (README, "Opt-in hooks").
+
+## Output contract
+Rules for every hook and every shipped asset. `tests/prefix_budget.sh` and the
+"zero prefix by default" section of `tests/test_hooks.sh` enforce them.
+
+1. **Zero prefix by default.** No SessionStart text, no per-prompt
+   instruction, no MCP tools, no model-visible skill or agent descriptions.
+   With Ix installed, mapped and healthy, the model's input for a session where
+   Ix has nothing confident to say is the same as without the plugin. The one
+   default-on output is the first prompt's starting points, and only when Ix
+   trusts some.
+2. **Silent unless confident.** A hook prints nothing when Ix has no confident
+   answer, is ambiguous, failed, timed out, or the backend is down; when the
+   project isn't mapped; when ix is missing or too old. No "impact not
+   checked", "did you mean" or "ix not found" text to the model.
+3. **Replace, don't append.** Where Ix's version of a tool result is shorter and
+   still sufficient, a hook replaces the result (PostToolUse
+   `hookSpecificOutput.updatedToolOutput`), never longer than the original;
+   if it can't, it prints nothing.
+4. **Appending only for facts the tool result can't contain** (dependents not
+   yet touched, unresolved changes at Stop), and only behind an opt-in switch,
+   when Ix is confident, under a hard cap (~300 tokens), each fact once per
+   session.
+5. **No async `systemMessage`.** An async hook prints nothing at all: Claude
+   Code hands its `systemMessage` to the model. Async hooks set
+   `IX_HOOK_ASYNC=1` before `ix_health_check`.
+6. **Background work stays on.** The automatic map after writes and at Stop
+   prints nothing and costs no tokens.
+7. **Off means no process.** A switched-off hook exits before reading stdin or
+   starting `ix`, `git` or `jq`.
 
 ## Skills
 Each skill is a reasoning protocol, not a command alias. It should choose the
@@ -87,14 +118,14 @@ When adding or changing a skill:
    commands a person types; a model-visible skill's description is sent with
    every model call. CI fails a skill without it.
 
-## Agents
-The repo ships one agent, `ix-explorer` (graph-first exploration). Every
-agent's description is sent with every model call, so keep it to one short
-sentence and do not add agents lightly; CI fails on any agent besides
-`ix-explorer`.
+## Subagents
+The repo ships no agent: every agent's description is sent with every model
+call. `tests/prefix_budget.sh` (a CI step) fails on any file under `agents/`.
 
-A skill that delegates launches `ix-explorer` and starts its prompt with a role
-brief, a file beside the skill that the agent reads first:
+A skill that delegates starts a general-purpose subagent (Agent tool,
+`subagent_type: "general-purpose"`) and starts its prompt with a role brief, a
+file beside the skill that the subagent reads first. Each brief sends it to
+`skills/explorer-rules.md` (the graph-first rules) before its own steps:
 - `skills/ix-understand/system-explorer-brief.md` — architecture and subsystem
   mental models (also used by `ix-docs`)
 - `skills/ix-debug/bug-investigator-brief.md` — root-cause analysis from symptoms
@@ -103,14 +134,14 @@ brief, a file beside the skill that the agent reads first:
   analysis and improvements
 
 Keep briefs complementary to the skills. Skills decide when to delegate; the
-agent does the heavier exploration or synthesis once invoked.
+subagent does the heavier exploration or synthesis once invoked.
 
 ## Contributing Notes
 Hook work:
 - Start with `hooks/hooks.json` to verify which hooks are actually active.
 - Put reusable logic in `hooks/ix-lib.sh` or `hooks/lib/index.sh`, not inline everywhere.
 - Keep hook output short and attributable; these paths are latency-sensitive.
-- Every `hooks/*.sh` is registered in `hooks/hooks.json`, a library the hooks source, or a documented command-line helper (`ix-report.sh`); delete a hook you unregister (git history keeps it). `tests/test_hooks.sh` ("hook registry") enforces this, and that every env default in `hooks/lib/index.sh` is read by a hook.
+- Every `hooks/*.sh` is registered in `hooks/hooks.json`, a library the hooks source, a documented command-line helper (`ix-report.sh`), or one of the opt-in hooks users register by hand (`ix-intercept.sh`, `ix-bash.sh`, `ix-pre-edit.sh`, README "Opt-in hooks"); otherwise delete a hook you unregister (git history keeps it). `tests/test_hooks.sh` ("hook registry") enforces this, and that every env default in `hooks/lib/index.sh` is read by a hook.
 - Hook output must be something Claude Code reads: context goes in
   `hookSpecificOutput.additionalContext` with `hookEventName` set to the firing event
   (a top-level `additionalContext` is ignored). Never emit `permissionDecision: "allow"`
@@ -125,7 +156,7 @@ Hook work:
   `IX_ERROR_MODE=off` disables it). `bash hooks/ix-report.sh` shows the latest entries.
 
 Testing:
-- Run `bash tests/test_hooks.sh` after hook changes.
+- Run `bash tests/test_hooks.sh` after hook changes, and `bash tests/prefix_budget.sh` after changing skills, agents, manifests or `hooks/hooks.json`.
 - The harness uses `tests/mock-ix.sh` and fixture JSON to validate behavior without a live ix server.
 - `bash tests/test_real_ix.sh` runs the hooks against the real `ix` first on PATH, with no backend; CI pins the release. It fails when a hook uses a flag that CLI lacks.
 - Prefer targeted fixture additions over broad test rewrites when adjusting one hook path.

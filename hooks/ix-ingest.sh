@@ -25,6 +25,8 @@ FILE_PATH=$(echo "$INPUT" | jq -r '.tool_input.file_path // .tool_input.notebook
 _HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${_HOOK_DIR}/lib/index.sh"
 
+# Registered async: its output would reach the model, so it prints nothing.
+IX_HOOK_ASYNC=1
 ix_health_check
 IX_HOOK_NAME="ix-ingest"
 

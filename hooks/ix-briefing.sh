@@ -3,10 +3,18 @@
 
 # ix-briefing.sh — UserPromptSubmit hook
 #
-# Fires at the start of each user prompt. Injects a compact ix session briefing
-# once per 10 minutes when ix Pro is available. When model-authored annotation
-# is enabled, also injects a per-turn instruction telling Claude to end its
-# response with a terse "Ix:" line inferred from the [ix] context it saw.
+# Fires at the start of each user prompt. By default it says one thing, once:
+# on a session's first task-sized prompt, the files Ix trusts as starting points
+# for the task -- and nothing when Ix trusts none. Everything else is opt-in,
+# because what this hook prints goes into the model's context on every prompt
+# and stays there (see "Output contract" in CLAUDE.md):
+#   - IX_CLAUDE_HINTS=on (or 1/true): the Ix Pro session briefing, once per
+#     10 minutes, when Pro has goals, plans, decisions or bugs on record.
+#   - IX_ANNOTATE_MODE=brief (default off): an instruction telling Claude to end
+#     its response with a short "Ix" section. Sent only on a prompt that itself
+#     carries [ix] lines, or that follows a turn where a hook sent some (the
+#     ledger has a new record for this session); never on a plain prompt.
+#   - IX_ISSUE_START=off turns the starting points off.
 #
 # Exit 0 + JSON stdout → hookSpecificOutput.additionalContext, added to the prompt
 # Exit 0 + no stdout  → no-op
@@ -15,6 +23,12 @@
 [ -z "${IX_DEBUG_LOG:-}" ] || source "${BASH_SOURCE[0]%/*}/lib/timing.sh" ix-briefing 2>/dev/null
 
 set -euo pipefail
+
+# Everything off (starting points, hints, attribution): exit before reading
+# stdin, jq or the library.
+if [ "${IX_ISSUE_START:-on}" = "off" ] && [ "${IX_ANNOTATE_MODE:-off}" = "off" ]; then
+  case "${IX_CLAUDE_HINTS:-off}" in on|1|true) ;; *) exit 0 ;; esac
+fi
 
 BRIEFING_TTL=600  # 10 minutes
 INPUT=$(cat)
@@ -40,8 +54,10 @@ _briefing_root=$(ix_git_root "$_briefing_dir" || printf '%s' "$_briefing_dir")
 IX_BRIEFING_CACHE="${IX_STATE_DIR}/briefing-$(hash_string "$_briefing_root")"
 _now=$(date +%s)
 _channel="${IX_ANNOTATE_CHANNEL:-modelSuffix}"
-_mode="${IX_ANNOTATE_MODE:-brief}"
+_mode="${IX_ANNOTATE_MODE:-off}"
 _annotation_instruction=""
+_hints=0
+case "${IX_CLAUDE_HINTS:-off}" in on|1|true) _hints=1 ;; *) ;; esac
 
 if [ "$_mode" != "off" ] && { [ "$_channel" = "modelSuffix" ] || [ "$_channel" = "both" ]; }; then
   # $'...' so each \n is a line break; in plain quotes it reached the model as
@@ -87,12 +103,21 @@ if [ "${IX_ISSUE_START:-on}" != "off" ]; then
       "Ix found no confident starting point"*)
         ix_log "SKIP start points (Ix trusts none): $(printf '%s' "$_start_points" | head -1 | tr -d '\r' | cut -c1-400)"
         _start_points="" ;;
+      # An error record or anything else that is not Ix's text answer (a CLI
+      # that printed its error on stdout): say nothing, never pass it on.
+      "{"*|"["*|"error "*|"error:"*|"Error"*)
+        ix_log "SKIP start points (not an answer): $(printf '%s' "$_start_points" | head -1 | tr -d '\r' | cut -c1-200)"
+        _start_points="" ;;
     esac
     ix_log "START points=${#_start_points} chars"
   fi
 fi
 
-if [ "$_briefing_fresh" -eq 1 ] && [ -z "$_annotation_instruction" ] && [ -z "$_start_points" ]; then
+# Nothing to say and nothing to fetch: exit before the health check and any
+# further ix call. The briefing is fetched only with IX_CLAUDE_HINTS on.
+_want_briefing=0
+[ "$_hints" -eq 1 ] && [ "$_briefing_fresh" -eq 0 ] && _want_briefing=1
+if [ "$_want_briefing" -eq 0 ] && [ -z "$_annotation_instruction" ] && [ -z "$_start_points" ]; then
   exit 0
 fi
 
@@ -100,9 +125,9 @@ fi
 ix_health_check
 IX_HOOK_NAME="ix-briefing"
 _t0=""
-ix_log "ENTRY mode=${_mode:-off} channel=${_channel:-?} fresh=${_briefing_fresh}"
+ix_log "ENTRY mode=${_mode:-off} channel=${_channel:-?} fresh=${_briefing_fresh} hints=${_hints}"
 BRIEFING=""
-if [ "$_briefing_fresh" -eq 0 ] && ix_check_pro; then
+if [ "$_want_briefing" -eq 1 ] && ix_check_pro; then
   ix_log "RUN ix briefing (stale, Pro available)"
   ix_log_command ix briefing --format text
   _t0=$(ix_now_ms)
@@ -196,6 +221,8 @@ if [ "$_briefing_fresh" -eq 0 ] && ix_check_pro; then
   # never changes is one the model learns to ignore. Skills read a missing
   # briefing as "no Pro, or nothing on record" (skills/shared.md).
   ix_log "BRIEFING result=${#BRIEFING} chars"
+elif [ "$_hints" -eq 0 ]; then
+  ix_log "SKIP briefing (IX_CLAUDE_HINTS off)"
 elif [ "$_briefing_fresh" -eq 1 ]; then
   ix_log "SKIP briefing TTL fresh"
 else
@@ -230,13 +257,36 @@ if [ -n "$BRIEFING" ]; then
   ix_ledger_append "UserPromptSubmit" "Briefing" "${#_context}" "briefing" "1" "" "$_elapsed_ms" \
     "loaded project context up front from goals, plans, and recent decisions."
 fi
-[ -n "$_annotation_instruction" ] && {
-  if [ -n "$_context" ]; then
-    _context="${_context}"$'\n'"${_annotation_instruction}"
-  else
-    _context="${_annotation_instruction}"
+# The attribution instruction (opt-in) goes only where it can apply: with [ix]
+# lines in this prompt's own context, or after a turn in which a hook sent some
+# (the session's last ledger record differs from the one seen at the previous
+# prompt). The mark is updated on every prompt, after this hook's own ledger
+# records, so they don't count for the next one.
+if [ -n "$_annotation_instruction" ]; then
+  _a_session=$(echo "$INPUT" | jq -r '.session_id // empty' 2>/dev/null || echo "")
+  _a_last=""
+  if [ -n "$_a_session" ] && [ -f "$IX_LEDGER_FILE" ]; then
+    _a_last=$(tail -200 "$IX_LEDGER_FILE" 2>/dev/null \
+      | grep -F "\"turn_id\":\"${_a_session}\"" | tail -1 || true)
   fi
-}
+  _a_mark="${IX_STATE_DIR}/annotate-$(hash_string "${_a_session:-none}")"
+  _a_prev=$(cat "$_a_mark" 2>/dev/null || true)
+  if [ -n "$_context" ] || { [ -n "$_a_last" ] && [ "$_a_last" != "$_a_prev" ]; }; then
+    if [ -n "$_context" ]; then
+      _context="${_context}"$'\n'"${_annotation_instruction}"
+    else
+      _context="${_annotation_instruction}"
+    fi
+    # Re-read: this hook may just have added its own records.
+    if [ -n "$_a_session" ] && [ -f "$IX_LEDGER_FILE" ]; then
+      _a_last=$(tail -200 "$IX_LEDGER_FILE" 2>/dev/null \
+        | grep -F "\"turn_id\":\"${_a_session}\"" | tail -1 || true)
+    fi
+  else
+    ix_log "SKIP attribution instruction (no [ix] lines this prompt or last turn)"
+  fi
+  printf '%s\n' "$_a_last" > "$_a_mark" 2>/dev/null || true
+fi
 
 [ -n "$_context" ] || { ix_log "DECISION silent (no content to inject)"; exit 0; }
 ix_log "DECISION injecting ${#_context} chars additionalContext"
