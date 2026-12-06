@@ -15,7 +15,7 @@ Claude + Ix = reasoning engine + persistent code knowledge graph. Skills are cog
 
 Restart Claude Code after installing.
 
-After install, Claude is taught to prefer Ix for structural questions, hooks automatically front-run common search/edit paths with Ix context, and Claude appends a short final `Ix` section when hooks materially helped on that turn.
+After install, the plugin adds nothing to Claude's context by default except one thing: on a session's first task-sized prompt, the files Ix trusts as starting points for the task, and nothing when it trusts none. No agent or skill description, MCP tool, session-start text or per-prompt instruction is in the model's input, so a session where Ix has nothing confident to say costs the same as one without the plugin. Everything else is opt-in (see [Automatic hooks](#automatic-hooks)); the skills are slash commands you type.
 
 ## Requirements
 
@@ -31,7 +31,7 @@ sudo apt install jq ripgrep
 brew install jq ripgrep
 ```
 
-**Ix Pro** is optional. All skills and hooks work with basic Ix. Pro adds session briefing injection (goals, bugs, decisions) via the `ix-briefing.sh` hook.
+**Ix Pro** is optional. All skills and hooks work with basic Ix. With `IX_CLAUDE_HINTS=on`, Pro adds session briefing injection (goals, bugs, decisions) via the `ix-briefing.sh` hook.
 
 ## Skills
 
@@ -51,11 +51,9 @@ All skills fall back gracefully when ix is unavailable.
 
 Skills are slash commands you type. They are hidden from the model (`disable-model-invocation: true`), so Claude does not start one by itself, and their descriptions are not sent with every model call.
 
-## Agent
+## Subagents
 
-One agent, `ix-explorer`: graph-first exploration for open-ended questions about unfamiliar code. Its one-line description is the only part of the plugin's skills and agents that Claude Code lists in every model call.
-
-Skills that delegate deeper work launch `ix-explorer` with a role brief that sits beside the skill:
+The plugin ships no agent: Claude Code lists every agent's description in every model call. Skills that delegate deeper work start a general-purpose subagent whose prompt names a role brief beside the skill; each brief first points it to `skills/explorer-rules.md`, the graph-first exploration rules.
 
 | Skill | Role brief | Purpose |
 |-------|-----------|---------|
@@ -68,18 +66,36 @@ Skills that delegate deeper work launch `ix-explorer` with a role brief that sit
 
 | Trigger | Hook | Default | Effect |
 |---------|------|---------|--------|
-| User sends any prompt | `UserPromptSubmit` → `ix-briefing.sh` | on | Injects session briefing (goals, bugs, decisions) once per 10 min — **requires Ix Pro**, and nothing when none are on record. On a session's first task-sized prompt, also the files Ix trusts as starting points for it (`ix context --from-issue - --lean`; `IX_ISSUE_START=off` to disable). `IX_BRIEFING_TOOL_HINT=on` ends those starting points with one line naming `ix callers` / `ix impact` / `ix locate` (off by default). Can also ask Claude to append a short final `Ix` section (`IX_ANNOTATE_CHANNEL`) |
-| Claude runs `Grep` or `Glob` | `PreToolUse` → `ix-intercept.sh` | off: `IX_GREP_INTERCEPT=on` (or `IX_BLOCK_ON_HIGH_CONFIDENCE=1`) | Grep naming one definition: where it is defined and its callers at their call sites (`ix locate` + `ix callers`), else silent. Glob with a path: `ix inventory`. When on, costs `ix locate` (+ `ix callers` on a match) before every symbol-like Grep (`ix text` only when `IX_BLOCK_ON_HIGH_CONFIDENCE=1` denies it) and `ix inventory` before most Globs with a path; it rarely names something the search does not find itself |
-| Claude runs `Bash` with grep/rg | `PreToolUse` → `ix-bash.sh` | off: `IX_GREP_INTERCEPT=on` | Extracts the pattern; if it names one definition, adds where it is defined and its callers, else silent. When on, costs one `ix locate` before every shell grep |
-| Claude edits a file | `PreToolUse` → `ix-pre-edit.sh` | off: `IX_PRE_EDIT_GATE=on` | Runs `ix impact` before the edit and warns when the file has many dependents (a count and a risk level). When on, costs one `ix impact` before every edit |
+| User sends any prompt | `UserPromptSubmit` → `ix-briefing.sh` | on (starting points only) | On a session's first task-sized prompt, the files Ix trusts as starting points for it (`ix context --from-issue - --lean`), and nothing when Ix trusts none, fails or is slow; `IX_ISSUE_START=off` to disable. `IX_BRIEFING_TOOL_HINT=on` ends those starting points with one line naming `ix callers` / `ix impact` / `ix locate`. Opt-in: `IX_CLAUDE_HINTS=on` adds the Ix Pro session briefing (goals, bugs, decisions) once per 10 min when any are on record; `IX_ANNOTATE_MODE=brief` with `IX_ANNOTATE_CHANNEL=modelSuffix` (or `both`) asks Claude to append a short final `Ix` section, only on a prompt that carries `[ix]` lines or follows a turn where a hook sent some |
+| Claude runs `Grep` or `Glob` | `PreToolUse` → `ix-intercept.sh` | not registered; [register by hand](#opt-in-hooks), then `IX_GREP_INTERCEPT=on` (or `IX_BLOCK_ON_HIGH_CONFIDENCE=1`) | Grep naming one definition: where it is defined and its callers at their call sites (`ix locate` + `ix callers`), else silent. Glob with a path: `ix inventory`. When on, costs `ix locate` (+ `ix callers` on a match) before every symbol-like Grep (`ix text` only when `IX_BLOCK_ON_HIGH_CONFIDENCE=1` denies it) and `ix inventory` before most Globs with a path; it rarely names something the search does not find itself |
+| Claude runs `Bash` with grep/rg | `PreToolUse` → `ix-bash.sh` | not registered; [register by hand](#opt-in-hooks), then `IX_GREP_INTERCEPT=on` | Extracts the pattern; if it names one definition, adds where it is defined and its callers, else silent. When on, costs one `ix locate` before every shell grep |
+| Claude edits a file | `PreToolUse` → `ix-pre-edit.sh` | not registered; [register by hand](#opt-in-hooks), then `IX_PRE_EDIT_GATE=on` | Runs `ix impact` before the edit and warns when the file has many dependents (a count and a risk level). When on, costs one `ix impact` before every edit |
 | Claude edits a file | `PostToolUse` → `ix-ingest.sh` (async) | on | Requests the guarded root map (below); never maps the single file |
 | Claude edits, by tool or through `Bash` | `PostToolUse` → `ix-dependents.sh` | off: `IX_EDIT_DEPENDENTS=on` | `ix hook claude-post-edit` (Ix CLI 0.12.1+): from the working tree's diff, the callers, importers and tests of each symbol the edit changed, once per session. When on, costs one `ix hook` after every edit and after every Bash command that may write; a Bash command that can only read (`cat`, `ls`, `git diff`, ...) skips it, except right after a report (`IX_BASH_EDIT_CLASSIFIER=off` runs it after every Bash command) |
-| Claude finishes responding | `Stop` → `ix-annotate.sh` | on | Emits a factual summary of how ix helped on that turn on non-`modelSuffix` channels |
+| Claude finishes responding | `Stop` → `ix-annotate.sh` | off: `IX_ANNOTATE_MODE=brief` | Shows you (`systemMessage`, not the model) a factual summary of how ix helped on that turn, on non-`modelSuffix` channels |
 | Claude finishes responding | `Stop` → `ix-map.sh` (async) | on | Guarded `ix map <root> --silent`: git root of the session's cwd (not `$HOME`), already-mapped projects only, debounced per root, detached |
 
 The hooks that are off by default block the tool call while they run, and what they say rarely changes what Claude does next. Off, each exits on its first lines (no ix call, no jq, nothing printed). To turn one back on, set its switch in the environment Claude Code starts in, e.g. `export IX_EDIT_DEPENDENTS=on`.
 
-All hooks bail silently if `ix` is not in PATH or the backend is unreachable.
+All hooks print nothing if `ix` is not in PATH or the backend is unreachable. The one-time "ix not found" notice is shown only with `IX_CLAUDE_HINTS=on`, and never from the async hooks (Claude Code hands an async hook's message to the model).
+
+### Opt-in hooks
+
+`ix-intercept.sh`, `ix-bash.sh` and `ix-pre-edit.sh` ship with the plugin but are not in `hooks/hooks.json`, so a default install starts no process on a Grep, Glob, Bash or Edit call. To use them, add them to your own Claude Code settings (`~/.claude/settings.json` or a project's `.claude/settings.json`) with the plugin's install path, and set their switch:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Grep|Glob", "hooks": [{ "type": "command", "command": "<plugin dir>/hooks/ix-intercept.sh", "timeout": 10 }] },
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "<plugin dir>/hooks/ix-bash.sh", "timeout": 10 }] },
+      { "matcher": "Edit|Write|MultiEdit", "hooks": [{ "type": "command", "command": "<plugin dir>/hooks/ix-pre-edit.sh", "timeout": 10 }] }
+    ]
+  }
+}
+```
+
+`<plugin dir>` is where Claude Code installed the plugin (`/plugin` shows it; usually under `~/.claude/plugins/`). Then `export IX_GREP_INTERCEPT=on` (for the first two) or `IX_PRE_EDIT_GATE=on` before starting Claude Code. These hooks add text next to the tool result; what they add stays in the conversation.
 
 ## Files the plugin writes
 

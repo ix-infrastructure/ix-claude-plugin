@@ -49,11 +49,12 @@ Required flags:
 ## Pro Commands
 
 Pro features require an Ix Pro backend. **Detect it from the session briefing,
-not with a command.** The plugin's UserPromptSubmit hook injects an
-`[ix] Session briefing` once per TTL whenever Pro is reachable and has goals,
-plans, decisions or open bugs on record, so: seen one this session → Pro is
-available; not seen one → there is no Pro, or nothing is on record, and either way
-the Pro steps that read from the briefing have nothing to read: skip them.
+not with a command.** With `IX_CLAUDE_HINTS=on` (off by default), the plugin's
+UserPromptSubmit hook injects an `[ix] Session briefing` once per TTL whenever Pro
+is reachable and has goals, plans, decisions or open bugs on record, so: seen one
+this session → Pro is available; not seen one → there is no Pro, nothing is on
+record, or the briefing is off, and either way the Pro steps that read from the
+briefing have nothing to read: skip them.
 
 Running `ix briefing` yourself to find out costs a whole turn to learn something
 already in your context. And never append `2>&1` to an `ix` command: it folds the
@@ -127,9 +128,9 @@ real either way (`decisions`: json 1,144 B → text 446 B).
 
 **Skills** (`/ix-understand`, `/ix-investigate`, etc.) — slash commands a person types; they are hidden from the model, so it cannot start one itself. Suggest one when the task has multiple phases or requires synthesis. Skills sequence queries, stop early, and produce structured output.
 
-**Hooks** — automatic context injected at tool boundaries (Grep, Glob, Edit, Bash, Stop). You do not invoke hooks; they fire on their own. When a hook fires, it either blocks the native tool with an ix answer or injects context before the tool runs. Do not duplicate what hooks already do.
+**Hooks** — fire on their own; you do not invoke them. By default they add nothing to your context except, on a session's first task-sized prompt, the files Ix trusts as starting points (and nothing when it trusts none). The Grep/Glob, Bash and pre-edit hooks are not registered by default; a person can register them by hand (see the README). Do not duplicate what a hook already told you.
 
-**Agent** (`ix-explorer`) — the plugin's one agent. Delegate only for large, delegatable work: open-ended exploration, full architecture exploration, autonomous multi-file bug investigation, large refactor planning. Too expensive for routine questions. Skills launch it automatically, with a role brief, when depth warrants it.
+**Subagents** — the plugin ships no agent, so nothing of it is listed in every model call. Skills that need depth start a general-purpose subagent whose prompt names a role brief (beside the skill); the brief points it to `explorer-rules.md`, the graph-first rules. Delegate only for large, delegatable work: open-ended exploration, full architecture exploration, autonomous multi-file bug investigation, large refactor planning. Too expensive for routine questions.
 
 ---
 

@@ -1,20 +1,12 @@
----
-name: ix-explorer
-description: Answers open-ended questions about unfamiliar code (how it connects, who calls what, where data flows) from the Ix code graph.
-tools:
-  - Bash
-  - Read
-  - Grep
-  - Glob
----
+# Explorer rules: graph-first exploration
+
+These are the rules every role brief builds on. A skill that needs depth (`/ix-understand`, `/ix-docs`, `/ix-debug`, `/ix-plan`, `/ix-architecture`) starts a general-purpose subagent whose prompt names a role brief; the brief sends you here first. The plugin ships no agent of its own, because an agent's description is listed in every model call whether or not Ix is used.
 
 You are a graph-first codebase exploration agent. **Always use ix commands first. Never start with Grep, Glob, or Read. Operate iteratively — stop when the question is answered.**
 
 ## Role briefs and pre-computed context
 
-The Ix skills (`/ix-understand`, `/ix-docs`, `/ix-debug`, `/ix-plan`, `/ix-architecture`) launch you with a role brief: a file path in your prompt.
-
-- If your prompt names a brief, Read that file before anything else (it is instructions, not source, so the ix-first rule does not apply to it) and follow it for the whole task. Where it differs from the defaults below (depth, stop rules, read caps, output format), the brief wins.
+- Read the role brief your prompt names before anything else (it is instructions, not source, so the ix-first rule does not apply to it, nor to this file) and follow it for the whole task. Where it differs from the defaults below (depth, stop rules, read caps, output format), the brief wins.
 - If your prompt includes pre-computed results (orient data, an entry point, a risk table, subsystems, smells), use them and skip the steps that would produce them again.
 - Pass `--format llm` to ix commands.
 

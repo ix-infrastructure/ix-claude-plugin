@@ -56,10 +56,11 @@ export TMPDIR="${ROOT_TMP}/tmp"
 export IX_ENDPOINT="http://127.0.0.1:1"
 export IX_NO_UPDATE_CHECK=1
 unset IX_ANNOTATE_MODE IX_ANNOTATE_CHANNEL IX_HOOK_OUTPUT_STYLE IX_BLOCK_ON_HIGH_CONFIDENCE
-# The search hints, the pre-edit warning and the post-edit dependents are off by
-# default; switched on, they run `ix locate`, `ix text`, `ix inventory`,
-# `ix impact` and `ix hook`, which this suite exists to check against the CLI.
-export IX_GREP_INTERCEPT=on IX_EDIT_DEPENDENTS=on IX_PRE_EDIT_GATE=on
+# The search hints, the pre-edit warning, the post-edit dependents and the Pro
+# briefing are off by default; switched on, they run `ix locate`, `ix text`,
+# `ix inventory`, `ix impact`, `ix hook` and `ix briefing`, which this suite
+# exists to check against the CLI.
+export IX_GREP_INTERCEPT=on IX_EDIT_DEPENDENTS=on IX_PRE_EDIT_GATE=on IX_CLAUDE_HINTS=on
 unset IX_BASH_EDIT_CLASSIFIER
 mkdir -p "$HOME" "$TMPDIR"
 
@@ -361,7 +362,7 @@ run_scenario backend
 # debug log's CMD lines come from the library, which the off path never loads,
 # so a wrapper first on PATH logs every ix process the hooks start.
 section "off by default"
-unset IX_GREP_INTERCEPT IX_EDIT_DEPENDENTS IX_PRE_EDIT_GATE
+unset IX_GREP_INTERCEPT IX_EDIT_DEPENDENTS IX_PRE_EDIT_GATE IX_CLAUDE_HINTS
 SESSION="ci-defaults"
 export IX_DEBUG_LOG="${ROOT_TMP}/hooks-defaults.log"
 : > "$IX_DEBUG_LOG"
@@ -378,7 +379,9 @@ for _case in \
   'ix-intercept.sh|PreToolUse|Glob|{"pattern":"**/*.js","path":"src"}' \
   'ix-bash.sh|PreToolUse|Bash|{"command":"rg computeTotal src"}' \
   'ix-pre-edit.sh|PreToolUse|Edit|{"file_path":"src/math.js","old_string":"a","new_string":"b"}' \
-  'ix-dependents.sh|PostToolUse|Bash|{"command":"sed -i s/a/b/ src/math.js"}'; do
+  'ix-dependents.sh|PostToolUse|Bash|{"command":"sed -i s/a/b/ src/math.js"}' \
+  'ix-briefing.sh|UserPromptSubmit||null' \
+  'ix-annotate.sh|Stop||null'; do
   IFS='|' read -r _hook _event _tool _input <<< "$_case"
   _label="[defaults] ${_hook} ${_tool}: silent, no ix call"
   if run_hook "$_label" "$_hook" "$_event" "$(payload "$_event" "$_tool" "$_input")"; then

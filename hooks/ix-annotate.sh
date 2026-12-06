@@ -16,11 +16,17 @@
 # note is not worth a model turn on every stop, so the `additionalContext` and
 # `both` channels fall back to systemMessage here. The top-level
 # `additionalContext` this hook used to print was never read (unrecognized key).
+#
+# Off by default (IX_ANNOTATE_MODE defaults to off): it exits before ix or the
+# ledger. IX_ANNOTATE_MODE=brief with IX_ANNOTATE_CHANNEL=systemMessage turns it on.
 
 # One EXIT line with this run's wall time in IX_DEBUG_LOG; nothing when unset.
 [ -z "${IX_DEBUG_LOG:-}" ] || source "${BASH_SOURCE[0]%/*}/lib/timing.sh" ix-annotate 2>/dev/null
 
 set -euo pipefail
+
+# Off (the default): exit before reading stdin, jq or the library.
+[ "${IX_ANNOTATE_MODE:-off}" != "off" ] || exit 0
 
 INPUT=$(cat)
 [ -n "${INPUT:-}" ] || exit 0
@@ -30,7 +36,7 @@ _HOOK_LIB_INDEX="${IX_HOOK_LIB_INDEX:-${_HOOK_DIR}/lib/index.sh}"
 source "${_HOOK_LIB_INDEX}" 2>/dev/null || exit 0
 
 IX_HOOK_NAME="ix-annotate"
-_mode="${IX_ANNOTATE_MODE:-brief}"
+_mode="${IX_ANNOTATE_MODE:-off}"
 _channel="${IX_ANNOTATE_CHANNEL:-modelSuffix}"
 
 [ "$_mode" != "off" ] || exit 0
