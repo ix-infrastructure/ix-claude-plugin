@@ -772,8 +772,9 @@ ix_log() {
 # told it nothing, and "prefer ix text over grep" was not followed: agents
 # shown the hint did not run ix, and did not call Ix's tools on their own when
 # they were on offer as MCP. Which line is the definition, and which mentions are
-# calls, is the part only the graph knows. `ix callers` runs bounded (IX_CALLERS_TIMEOUT, default 4s); a failure
-# or timeout leaves the definition on its own.
+# calls, is the part only the graph knows. `ix callers` runs bounded (IX_CALLERS_TIMEOUT, default 4s); a failure,
+# a timeout or output that is not a callers result (an error record) leaves the
+# definition on its own.
 ix_definition_context() {
   local _raw="$1" _json _fields _name _kind _path _start _end _where _cal_raw _cal_json _total _sites _more _dir
   DEF_PART=""
@@ -805,8 +806,24 @@ ix_definition_context() {
   _cal_raw=$(ix_run_bounded "${IX_CALLERS_TIMEOUT:-4}" ix callers "$_name" --format json 2>/dev/null) || true
   _cal_json=$(parse_json "$_cal_raw")
   [ -z "$_cal_json" ] && return 0
-  _total=$(echo "$_cal_json" | jq -r '(.summary.total // (.results | length) // 0)' 2>/dev/null || echo 0)
-  if [ "${_total:-0}" -eq 0 ]; then
+  # Only a callers result may say "no callers": an object with a `results`
+  # array and no `error` or `code` key. Newer CLIs print an error record
+  # ({"error": "backend_unreachable", "message": ...}) on stdout when callers
+  # fails, where older ones printed nothing; read as a result it counted 0
+  # callers and the hint said the graph had none. Anything else (an error
+  # record, a bare array, a total that is not a count) leaves the definition
+  # on its own, as an empty stdout always did.
+  _total=$(echo "$_cal_json" | jq -r '
+    if type == "object" and (.error // null) == null and (.code // null) == null
+       and (.results | type) == "array"
+    then (.summary.total // (.results | length))
+         | if type == "number" and . >= 0 and . == floor then tostring else "" end
+    else "" end' 2>/dev/null) || _total=""
+  if [ -z "$_total" ]; then
+    ix_log "SKIP ix callers printed no callers result; definition only"
+    return 0
+  fi
+  if [ "$_total" -eq 0 ]; then
     DEF_PART="${DEF_PART}; the graph has no callers for it"
     return 0
   fi
