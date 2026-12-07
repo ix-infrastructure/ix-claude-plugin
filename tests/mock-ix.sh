@@ -44,6 +44,14 @@
 #   IX_MOCK_MAP_LOG        — `ix map` appends "argv=… | IX_AUTO_MAP=… | cwd=…"
 #   IX_MOCK_CALL_LOG       — every call appends its argv, one line per call
 #                            (so a test can assert that a hook made no ix call)
+#   IX_MOCK_NO_CAPABILITIES=1 — `ix capabilities` fails as a CLI without it does
+#   IX_MOCK_CAP_HOOKS      — hook names `ix capabilities` lists (space-separated;
+#                            default: claude-post-edit auto-map claude-stop
+#                            claude-test-output)
+#   IX_MOCK_CAPABILITIES_FILE — `ix capabilities` prints this file instead
+#   IX_MOCK_TEST_OUTPUT_FILE — `ix hook claude-test-output` (default: hook_test_output.json)
+#   IX_MOCK_STOP_FILE      — `ix hook claude-stop` (default: hook_stop_block.json)
+#   IX_MOCK_HOOK_ENV_LOG   — `ix hook` appends the IX_* switches it was given
 #
 # Strict where the real CLI is strict, so a hook cannot keep calling something
 # that only ever worked against this mock:
@@ -231,13 +239,36 @@ case "$SUBCOMMAND" in
       echo "error: unknown command 'hook'" >&2
       exit 1
     fi
-    if [ "${2:-}" != "claude-post-edit" ]; then
-      echo "error: unknown hook '${2:-}'" >&2
-      exit 1
-    fi
+    case "${2:-}" in
+      claude-post-edit|claude-test-output|claude-stop) ;;
+      *) echo "error: unknown hook '${2:-}'" >&2; exit 1 ;;
+    esac
     _hook_in=$(cat)
     if [ -n "${IX_MOCK_HOOK_STDIN_LOG:-}" ]; then printf '%s\n' "$_hook_in" >> "$IX_MOCK_HOOK_STDIN_LOG"; fi
-    cat "${IX_MOCK_HOOK_FILE:-${FX}/hook_post_edit.json}"
+    if [ -n "${IX_MOCK_HOOK_ENV_LOG:-}" ]; then
+      printf '%s IX_HOOK_REPORT=%s IX_HOOK_TESTS=%s IX_STOP_MODE=%s IX_TEST_OUTPUT_MIN_CHARS=%s\n' "${2}" \
+        "${IX_HOOK_REPORT:-}" "${IX_HOOK_TESTS:-}" "${IX_STOP_MODE:-}" "${IX_TEST_OUTPUT_MIN_CHARS:-}" \
+        >> "$IX_MOCK_HOOK_ENV_LOG"
+    fi
+    case "${2}" in
+      claude-post-edit)   cat "${IX_MOCK_HOOK_FILE:-${FX}/hook_post_edit.json}" ;;
+      claude-test-output) cat "${IX_MOCK_TEST_OUTPUT_FILE:-${FX}/hook_test_output.json}" ;;
+      claude-stop)        cat "${IX_MOCK_STOP_FILE:-${FX}/hook_stop_block.json}" ;;
+    esac
+    ;;
+  capabilities)
+    # `ix capabilities --format json` (Ix CLI with Ix #1070). IX_MOCK_NO_CAPABILITIES=1
+    # answers as every released CLI before it does; IX_MOCK_CAP_HOOKS lists the
+    # hook subcommands (space-separated) this CLI has.
+    if [ "${IX_MOCK_NO_CAPABILITIES:-0}" = "1" ]; then
+      echo "error: unknown command 'capabilities'" >&2
+      exit 1
+    fi
+    if [ -n "${IX_MOCK_CAPABILITIES_FILE:-}" ]; then cat "${IX_MOCK_CAPABILITIES_FILE}"; exit 0; fi
+    _caps_hooks="${IX_MOCK_CAP_HOOKS-claude-post-edit auto-map claude-stop claude-test-output}"
+    jq -cn --arg h "$_caps_hooks" \
+      '{schema: "ix-capabilities/1", version: "0.0.0-mock", pro: {available: false, state: "absent"},
+        hooks: ($h | split(" ") | map(select(length > 0)))}'
     ;;
   context)
     # Only the form the briefing hook uses: `ix context --from-issue - --lean`.
