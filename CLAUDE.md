@@ -37,9 +37,12 @@ hooks/
   ix-pre-edit.sh             pre-edit impact warning (not registered; opt-in by hand, IX_PRE_EDIT_GATE=on)
   ix-ingest.sh               post-edit guarded root-map request
   ix-dependents.sh           post-edit dependents of the changed symbols (ix hook; off unless IX_EDIT_DEPENDENTS=on)
+  ix-test-output.sh          Bash: long test output replaced by Ix's compacted version (ix hook claude-test-output; IX_TEST_OUTPUT=off)
+  ix-stop.sh                 Stop: call sites still using the old form of a change (ix hook claude-stop; off unless IX_STOP_MODE=block|context)
   ix-map.sh                  async Stop-time guarded root-map request
   ix-lib.sh, ix-errors.sh, ix-ledger.sh, ix-report.sh, lib/index.sh
   lib/timing.sh              IX_DEBUG_LOG EXIT line; lib/bash-write.sh: can a Bash line write?
+  lib/capabilities.sh        does this ix have an `ix hook` subcommand? (`ix capabilities`, cached per session)
 tests/
   test_hooks.sh              integration harness
   prefix_budget.sh           static guard: no agents, hidden skills, no MCP, no SessionStart (CI step)
@@ -52,8 +55,11 @@ tests/
   marketplace.json           marketplace metadata
 ```
 Active hooks are defined by `hooks/hooks.json`: briefing on prompt submit,
-ingest and dependents on post-edit, annotate and the guarded map refresh on
-`Stop`. The PreToolUse hooks (`ix-intercept.sh`, `ix-bash.sh`, `ix-pre-edit.sh`)
+ingest and dependents on post-edit, test-output compaction after Bash,
+annotate, the guarded map refresh and the unresolved-change check on `Stop`.
+A hook that wraps an `ix hook` subcommand newer than the released CLIs checks
+`ix capabilities` first (`hooks/lib/capabilities.sh`) and stays silent, with no
+process after the first call of a session, on a CLI without it. The PreToolUse hooks (`ix-intercept.sh`, `ix-bash.sh`, `ix-pre-edit.sh`)
 are not registered; users register them by hand (README, "Opt-in hooks").
 
 ## Output contract
@@ -146,8 +152,9 @@ Hook work:
   `hookSpecificOutput.additionalContext` with `hookEventName` set to the firing event
   (a top-level `additionalContext` is ignored). Never emit `permissionDecision: "allow"`
   (it skips the user's permission prompt), and never give a Stop hook
-  `additionalContext` (it makes the model take another turn). The test harness checks
-  every hook run against this.
+  `additionalContext` (it makes the model take another turn), except `ix-stop.sh`
+  when the person sets `IX_STOP_MODE=context`. The test harness checks every hook
+  run against this.
 - Switch defaults live in `hooks/lib/index.sh`; per-call timeouts are
   `${IX_*_TIMEOUT:-N}` at the call site. Every cache lives in the per-user `IX_STATE_DIR`
   (`hooks/ix-lib.sh`), never at a fixed name in a shared `/tmp`.
