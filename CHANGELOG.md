@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 3.3.0
+
 - **Nothing in Claude's context by default but the first prompt's starting points.** The plugin now follows an output contract (`CLAUDE.md`, "Output contract"): no agent or skill description, MCP tool, session-start text or per-prompt instruction in the model's input, and hooks silent unless Ix is confident. In detail:
   - The `ix-explorer` agent is gone: its description was listed in every model call. Skills that delegate (`/ix-understand`, `/ix-docs`, `/ix-debug`, `/ix-plan`, `/ix-architecture`) start a general-purpose subagent with the same role brief, and each brief now points it first to `skills/explorer-rules.md`, which holds the agent's graph-first rules.
   - The Ix Pro session briefing is opt-in: `IX_CLAUDE_HINTS=on` (or `1`/`true`). The first prompt's starting points stay on by default (`IX_ISSUE_START=off` still turns them off): they are sent only when Ix trusts some file, and now also not when `ix context` prints an error record or anything else that is not its answer.
