@@ -31,6 +31,7 @@ _switches_on() {
 _switches_default() {
   unset IX_GREP_INTERCEPT IX_EDIT_DEPENDENTS IX_PRE_EDIT_GATE IX_BASH_EDIT_CLASSIFIER
   unset IX_CLAUDE_HINTS IX_ANNOTATE_MODE IX_ANNOTATE_CHANNEL IX_ISSUE_START
+  unset IX_STOP_MODE IX_TEST_OUTPUT IX_TEST_OUTPUT_MIN_CHARS
 }
 _switches_on
 
@@ -55,15 +56,16 @@ section() { printf '\n── %s ────────────────
 # this plugin printed. Two plugin rules are checked alongside (prefix
 # "policy:"): never emit permissionDecision "allow" (it skips the user's
 # permission prompt), and never give a Stop hook additionalContext (it makes
-# the model take another turn).
+# the model take another turn) unless the person asked for exactly that:
+# ix-stop.sh with IX_STOP_MODE=context, checked in check_host_schema.
 
 # hook_event_for <hook.sh> — the event hooks/hooks.json registers it under.
 hook_event_for() {
   case "$1" in
     ix-briefing.sh) echo "UserPromptSubmit" ;;
     ix-intercept.sh|ix-bash.sh|ix-pre-edit.sh) echo "PreToolUse" ;;
-    ix-ingest.sh|ix-dependents.sh) echo "PostToolUse" ;;
-    ix-annotate.sh|ix-map.sh) echo "Stop" ;;
+    ix-ingest.sh|ix-dependents.sh|ix-test-output.sh) echo "PostToolUse" ;;
+    ix-annotate.sh|ix-map.sh|ix-stop.sh) echo "Stop" ;;
     *) echo "" ;;
   esac
 }
@@ -118,6 +120,10 @@ check_host_schema() {
   local _label="$1" _v
   [ -n "${_OUT:-}" ] && [ -n "${_HOOK_EVENT:-}" ] || return 0
   _v=$(host_schema_violations "${_HOOK_EVENT}" "${_OUT}")
+  case "${_label}" in
+    ix-stop.sh*IX_STOP_MODE=context*)
+      _v=$(printf '%s\n' "${_v}" | grep -v '^policy: Stop additionalContext' || true) ;;
+  esac
   [ -z "${_v}" ] || fail "schema/${_label}" "$(printf '%s' "${_v}" | tr '\n' ';')"
 }
 
@@ -3505,6 +3511,232 @@ else
 fi
 
 # ═════════════════════════════════════════════════════════════════════════════
+# ix-test-output.sh and ix-stop.sh — hooks behind `ix capabilities`
+#
+# Both wrap an `ix hook` subcommand no released CLI has yet. Each asks
+# `ix capabilities --format json` once per session (lib/capabilities.sh): a CLI
+# that lists the hook gets it, one that doesn't (or has no `ix capabilities`,
+# or no ix at all) gets silence, and after the first call no process at all.
+# ═════════════════════════════════════════════════════════════════════════════
+section "hooks behind ix capabilities"
+
+# A jq that logs itself next to the mock's ix calls, first on PATH.
+_NH_BIN=$(mktemp -d -p "${TEST_TMPDIR}")
+printf '#!/usr/bin/env bash\nprintf "jq %%s\\n" "$*" >> "${IX_MOCK_CALL_LOG:-/dev/null}"\nexec "%s" "$@"\n' \
+  "$(command -v jq)" > "${_NH_BIN}/jq"
+chmod +x "${_NH_BIN}/jq"
+
+# A long failing test run (6,000 chars of output) and a short one.
+_NH_LONG=$(mktemp -p "${TEST_TMPDIR}" --suffix=.json)
+jq -cn --arg out "$(printf 'FAIL src/auth.test.ts > login > rejects an expired token\n'; for _i in $(seq 1 120); do printf '    at node_modules/vitest/dist/runner.js:%d:7\n' "${_i}"; done)" \
+  '{session_id:"s-nh", hook_event_name:"PostToolUse", cwd:"/repo", tool_name:"Bash",
+    tool_input:{command:"npx vitest run"}, tool_response:{stdout:$out, stderr:"", interrupted:false, isImage:false}}' \
+  > "${_NH_LONG}"
+_NH_SHORT=$(mktemp -p "${TEST_TMPDIR}" --suffix=.json)
+printf '{"session_id":"s-nh","hook_event_name":"PostToolUse","cwd":"/repo","tool_name":"Bash","tool_input":{"command":"npx vitest run"},"tool_response":{"stdout":"Tests  3 passed (3)\\n","stderr":""}}' \
+  > "${_NH_SHORT}"
+_NH_STOP=$(mktemp -p "${TEST_TMPDIR}" --suffix=.json)
+printf '{"session_id":"s-nh-stop","cwd":"/repo","hook_event_name":"Stop","stop_hook_active":false}' > "${_NH_STOP}"
+_NH_STOP_ACTIVE=$(mktemp -p "${TEST_TMPDIR}" --suffix=.json)
+printf '{"session_id":"s-nh-stop","cwd":"/repo","hook_event_name":"Stop","stop_hook_active": true}' > "${_NH_STOP_ACTIVE}"
+
+# nh_run <hook.sh> <fixture> <state dir> [KEY=VAL ...] — run_hook in a state
+# dir kept across calls (one session), with ix and jq calls logged to
+# <state>/calls.log (emptied first).
+nh_run() {
+  local _hook="$1" _fx="$2" _state="$3"; shift 3
+  : > "${_state}/calls.log"
+  PATH="${_NH_BIN}:${PATH}" run_hook "${_hook}" "${_fx}" \
+    TMPDIR="${_state}" IX_MOCK_CALL_LOG="${_state}/calls.log" "$@"
+}
+# nh_calls <state> — the run's ix and jq calls, `;`-joined.
+nh_calls() { tr '\n' ';' < "$1/calls.log"; }
+# nh_expect_no_process <name> <state> — no ix and no jq call this run.
+nh_expect_no_process() {
+  if [ -s "$2/calls.log" ]; then fail "$1" "calls: $(nh_calls "$2")"; else pass "$1"; fi
+}
+# nh_expect_out <name> <fixture file> — stdout is exactly the fixture's JSON.
+nh_expect_out() {
+  if [ "${_RC}" -eq 0 ] && [ -n "${_OUT}" ] \
+      && [ "$(printf '%s' "${_OUT}" | jq -cS . 2>/dev/null)" = "$(jq -cS . "$2")" ]; then
+    pass "$1"
+  else
+    fail "$1" "rc=${_RC} out=${_OUT:0:160}"
+  fi
+}
+# nh_no_ix <hook.sh> <fixture> [KEY=VAL ...] — no ix anywhere on PATH.
+nh_no_ix() {
+  local _hook="$1" _fx="$2"; shift 2
+  local _t; _t=$(mktemp -d -p "${TEST_TMPDIR}")
+  _RC=0
+  _OUT=$(env TMPDIR="${_t}" IX_LEDGER_MODE="off" IX_ERROR_MODE="off" IX_MOCK_CALL_LOG="${_t}/calls.log" \
+    "$@" PATH="${_NH_BIN}:${_NO_IX_PATH}" bash "${HOOKS_DIR}/${_hook}" < "${_fx}" 2>/dev/null) || _RC=$?
+  _NH_NO_IX_CALLS=$(cat "${_t}/calls.log" 2>/dev/null || true)
+}
+
+# ── ix-test-output.sh ────────────────────────────────────────────────────────
+_ST=$(mktemp -d -p "${TEST_TMPDIR}")
+_NH_STDIN="${_ST}/stdin.log"
+nh_run ix-test-output.sh "${_NH_LONG}" "${_ST}" IX_MOCK_HOOK_STDIN_LOG="${_NH_STDIN}"
+nh_expect_out "test-output/capability present: Ix's replacement is passed through" "${FX_IX}/hook_test_output.json"
+if [ "$(jq -cS . "${_NH_STDIN}" 2>/dev/null)" = "$(jq -cS . "${_NH_LONG}")" ]; then
+  pass "test-output/the hook input reaches ix hook unchanged"
+else
+  fail "test-output/the hook input reaches ix hook unchanged" "got: $(head -c 160 "${_NH_STDIN}")"
+fi
+if grep -qx 'capabilities --format json' "${_ST}/calls.log" && grep -qx 'hook claude-test-output' "${_ST}/calls.log"; then
+  pass "test-output/capability present: first call asks ix capabilities, then ix hook"
+else
+  fail "test-output/capability present: first call asks ix capabilities, then ix hook" "calls: $(nh_calls "${_ST}")"
+fi
+nh_run ix-test-output.sh "${_NH_LONG}" "${_ST}"
+nh_expect_out "test-output/capability present: second call replaces again" "${FX_IX}/hook_test_output.json"
+if grep -q '^capabilities' "${_ST}/calls.log"; then
+  fail "test-output/capability present: cached for the session" "calls: $(nh_calls "${_ST}")"
+else
+  pass "test-output/capability present: cached for the session"
+fi
+nh_run ix-test-output.sh "${_NH_SHORT}" "${_ST}"
+assert_empty "test-output/short output: nothing"
+nh_expect_no_process "test-output/short output: no ix, no jq" "${_ST}"
+
+# A CLI that lists other hooks only.
+_ST=$(mktemp -d -p "${TEST_TMPDIR}")
+nh_run ix-test-output.sh "${_NH_LONG}" "${_ST}" IX_MOCK_CAP_HOOKS="claude-post-edit auto-map"
+assert_empty "test-output/capability absent: nothing"
+if grep -q '^hook' "${_ST}/calls.log"; then
+  fail "test-output/capability absent: ix hook never runs" "calls: $(nh_calls "${_ST}")"
+else
+  pass "test-output/capability absent: ix hook never runs"
+fi
+nh_run ix-test-output.sh "${_NH_LONG}" "${_ST}" IX_MOCK_CAP_HOOKS="claude-post-edit auto-map"
+assert_empty "test-output/capability absent, second call: nothing"
+nh_expect_no_process "test-output/capability absent, second call: no ix, no jq" "${_ST}"
+
+# Every released CLI: no `ix capabilities` at all.
+_ST=$(mktemp -d -p "${TEST_TMPDIR}")
+nh_run ix-test-output.sh "${_NH_LONG}" "${_ST}" IX_MOCK_NO_CAPABILITIES=1
+assert_empty "test-output/no ix capabilities (released CLI): nothing"
+if [ "$(grep -c '^capabilities --format json$' "${_ST}/calls.log")" = "1" ] && ! grep -q '^hook' "${_ST}/calls.log"; then
+  pass "test-output/no ix capabilities: one probe, no ix hook"
+else
+  fail "test-output/no ix capabilities: one probe, no ix hook" "calls: $(nh_calls "${_ST}")"
+fi
+nh_run ix-test-output.sh "${_NH_LONG}" "${_ST}" IX_MOCK_NO_CAPABILITIES=1
+assert_empty "test-output/no ix capabilities, second call: nothing"
+nh_expect_no_process "test-output/no ix capabilities, second call: no ix, no jq" "${_ST}"
+
+_ST=$(mktemp -d -p "${TEST_TMPDIR}")
+_NH_CAPS2=$(mktemp -p "${TEST_TMPDIR}" --suffix=.json)
+printf '{"schema":"ix-capabilities/2","hooks":["claude-test-output","claude-stop"]}\n' > "${_NH_CAPS2}"
+nh_run ix-test-output.sh "${_NH_LONG}" "${_ST}" IX_MOCK_CAPABILITIES_FILE="${_NH_CAPS2}"
+assert_empty "test-output/unknown capabilities schema: nothing"
+
+nh_no_ix ix-test-output.sh "${_NH_LONG}"
+assert_empty "test-output/ix missing: nothing"
+if [ -z "${_NH_NO_IX_CALLS}" ]; then pass "test-output/ix missing: no jq"; else fail "test-output/ix missing: no jq" "${_NH_NO_IX_CALLS}"; fi
+nh_no_ix ix-test-output.sh "${_NH_LONG}" IX_CLAUDE_HINTS=on
+assert_empty "test-output/ix missing: no notice even with IX_CLAUDE_HINTS=on"
+
+# What Ix prints is passed on only as a shorter PostToolUse replacement.
+_ST=$(mktemp -d -p "${TEST_TMPDIR}")
+nh_run ix-test-output.sh "${_NH_LONG}" "${_ST}" IX_MOCK_TEST_OUTPUT_FILE=/dev/null
+assert_empty "test-output/Ix prints nothing: nothing"
+_NH_LONGER=$(mktemp -p "${TEST_TMPDIR}" --suffix=.json)
+jq -cn --arg s "$(head -c 7000 /dev/zero | tr '\0' x)" \
+  '{hookSpecificOutput:{hookEventName:"PostToolUse",updatedToolOutput:{stdout:$s,stderr:"",interrupted:false,isImage:false}}}' \
+  > "${_NH_LONGER}"
+nh_run ix-test-output.sh "${_NH_LONG}" "${_ST}" IX_MOCK_TEST_OUTPUT_FILE="${_NH_LONGER}"
+assert_empty "test-output/a replacement longer than the output: nothing"
+nh_run ix-test-output.sh "${_NH_LONG}" "${_ST}" IX_MOCK_TEST_OUTPUT_FILE="${FX_IX}/hook_post_edit.json"
+assert_empty "test-output/an answer that is not a replacement: nothing"
+nh_run ix-test-output.sh "${_NH_LONG}" "${_ST}" IX_MOCK_TEST_OUTPUT_FILE="${FX_IX}/context_lean.txt"
+assert_empty "test-output/non-JSON answer: nothing"
+nh_run ix-test-output.sh "${_NH_LONG}" "${_ST}" IX_MOCK_NO_HOOK=1
+assert_empty "test-output/ix hook fails: nothing"
+
+# Ix's own switches.
+off_case "test-output/IX_TEST_OUTPUT=off: no process" ix-test-output.sh "${_NH_LONG}" IX_TEST_OUTPUT=off
+_ST=$(mktemp -d -p "${TEST_TMPDIR}")
+nh_run ix-test-output.sh "${_NH_SHORT}" "${_ST}" IX_TEST_OUTPUT_MIN_CHARS=10 IX_MOCK_HOOK_ENV_LOG="${_ST}/env.log"
+if grep -q '^claude-test-output .*IX_TEST_OUTPUT_MIN_CHARS=10$' "${_ST}/env.log" 2>/dev/null; then
+  pass "test-output/IX_TEST_OUTPUT_MIN_CHARS lowers the cut and reaches ix"
+else
+  fail "test-output/IX_TEST_OUTPUT_MIN_CHARS lowers the cut and reaches ix" "env log: $(cat "${_ST}/env.log" 2>/dev/null)"
+fi
+
+# ── ix-stop.sh ───────────────────────────────────────────────────────────────
+off_case "stop/off by default: no process" ix-stop.sh "${_NH_STOP}"
+off_case "stop/IX_STOP_MODE=off: no process" ix-stop.sh "${_NH_STOP}" IX_STOP_MODE=off
+off_case "stop/an unknown IX_STOP_MODE is off" ix-stop.sh "${_NH_STOP}" IX_STOP_MODE=on
+
+_ST=$(mktemp -d -p "${TEST_TMPDIR}")
+nh_run ix-stop.sh "${_NH_STOP}" "${_ST}" IX_STOP_MODE=block IX_MOCK_HOOK_ENV_LOG="${_ST}/env.log"
+nh_expect_out "stop/block: Ix's block is passed through" "${FX_IX}/hook_stop_block.json"
+if grep -q '^claude-stop .*IX_STOP_MODE=block ' "${_ST}/env.log" 2>/dev/null; then
+  pass "stop/IX_STOP_MODE reaches ix hook"
+else
+  fail "stop/IX_STOP_MODE reaches ix hook" "env log: $(cat "${_ST}/env.log" 2>/dev/null)"
+fi
+# Block cap: at most two answers per session; the third Stop starts no ix.
+nh_run ix-stop.sh "${_NH_STOP}" "${_ST}" IX_STOP_MODE=block
+nh_expect_out "stop/block cap: second block in the session" "${FX_IX}/hook_stop_block.json"
+nh_run ix-stop.sh "${_NH_STOP}" "${_ST}" IX_STOP_MODE=block
+assert_empty "stop/block cap: no third block in the session"
+if grep -q '^hook\|^capabilities' "${_ST}/calls.log"; then
+  fail "stop/block cap: the third Stop runs no ix" "calls: $(nh_calls "${_ST}")"
+else
+  pass "stop/block cap: the third Stop runs no ix"
+fi
+_NH_STOP_OTHER=$(mktemp -p "${TEST_TMPDIR}" --suffix=.json)
+printf '{"session_id":"s-nh-other","cwd":"/repo","hook_event_name":"Stop","stop_hook_active":false}' > "${_NH_STOP_OTHER}"
+nh_run ix-stop.sh "${_NH_STOP_OTHER}" "${_ST}" IX_STOP_MODE=block
+nh_expect_out "stop/block cap: another session is not capped" "${FX_IX}/hook_stop_block.json"
+
+_ST=$(mktemp -d -p "${TEST_TMPDIR}")
+nh_run ix-stop.sh "${_NH_STOP_ACTIVE}" "${_ST}" IX_STOP_MODE=block
+assert_empty "stop/stop_hook_active: nothing"
+nh_expect_no_process "stop/stop_hook_active: no ix, no jq" "${_ST}"
+
+_ST=$(mktemp -d -p "${TEST_TMPDIR}")
+nh_run ix-stop.sh "${_NH_STOP}" "${_ST}" IX_STOP_MODE=context IX_MOCK_STOP_FILE="${FX_IX}/hook_stop_context.json"
+nh_expect_out "stop/context: Ix's Stop context is passed through" "${FX_IX}/hook_stop_context.json"
+nh_run ix-stop.sh "${_NH_STOP_OTHER}" "${_ST}" IX_STOP_MODE=block IX_MOCK_STOP_FILE="${FX_IX}/hook_stop_context.json"
+assert_empty "stop/an answer for the other mode: nothing"
+_NH_STOP_LONG=$(mktemp -p "${TEST_TMPDIR}" --suffix=.json)
+jq -cn --arg r "$(head -c 2401 /dev/zero | tr '\0' x)" '{decision:"block", reason:$r}' > "${_NH_STOP_LONG}"
+nh_run ix-stop.sh "${_NH_STOP_OTHER}" "${_ST}" IX_STOP_MODE=block IX_MOCK_STOP_FILE="${_NH_STOP_LONG}"
+assert_empty "stop/a reason over 2400 chars: nothing"
+nh_run ix-stop.sh "${_NH_STOP_OTHER}" "${_ST}" IX_STOP_MODE=block IX_MOCK_STOP_FILE=/dev/null
+assert_empty "stop/nothing unresolved: nothing"
+nh_run ix-stop.sh "${_NH_STOP_OTHER}" "${_ST}" IX_STOP_MODE=block
+nh_expect_out "stop/silent answers do not count toward the cap" "${FX_IX}/hook_stop_block.json"
+
+_ST=$(mktemp -d -p "${TEST_TMPDIR}")
+nh_run ix-stop.sh "${_NH_STOP}" "${_ST}" IX_STOP_MODE=block IX_MOCK_CAP_HOOKS="claude-post-edit auto-map"
+assert_empty "stop/capability absent: nothing"
+nh_run ix-stop.sh "${_NH_STOP}" "${_ST}" IX_STOP_MODE=block IX_MOCK_CAP_HOOKS="claude-post-edit auto-map"
+nh_expect_no_process "stop/capability absent, second Stop: no ix, no jq" "${_ST}"
+_ST=$(mktemp -d -p "${TEST_TMPDIR}")
+nh_run ix-stop.sh "${_NH_STOP}" "${_ST}" IX_STOP_MODE=block IX_MOCK_NO_CAPABILITIES=1
+assert_empty "stop/no ix capabilities (released CLI): nothing"
+nh_run ix-stop.sh "${_NH_STOP}" "${_ST}" IX_STOP_MODE=block IX_MOCK_NO_CAPABILITIES=1
+nh_expect_no_process "stop/no ix capabilities, second Stop: no ix, no jq" "${_ST}"
+nh_no_ix ix-stop.sh "${_NH_STOP}" IX_STOP_MODE=block IX_CLAUDE_HINTS=on
+assert_empty "stop/ix missing: nothing"
+if [ -z "${_NH_NO_IX_CALLS}" ]; then pass "stop/ix missing: no jq"; else fail "stop/ix missing: no jq" "${_NH_NO_IX_CALLS}"; fi
+
+# ── ix-dependents.sh: Ix's post-edit switches reach `ix hook` unchanged ──────
+_ST=$(mktemp -d -p "${TEST_TMPDIR}")
+nh_run ix-dependents.sh "${_DEP_BASH_FIXTURE}" "${_ST}" IX_HOOK_REPORT=all IX_HOOK_TESTS=off \
+  IX_MOCK_HOOK_ENV_LOG="${_ST}/env.log"
+if grep -q '^claude-post-edit IX_HOOK_REPORT=all IX_HOOK_TESTS=off ' "${_ST}/env.log" 2>/dev/null; then
+  pass "dependents/IX_HOOK_REPORT and IX_HOOK_TESTS reach ix hook claude-post-edit"
+else
+  fail "dependents/IX_HOOK_REPORT and IX_HOOK_TESTS reach ix hook claude-post-edit" "env log: $(cat "${_ST}/env.log" 2>/dev/null)"
+fi
+
+# ═════════════════════════════════════════════════════════════════════════════
 # A slow ix never outlasts a hook (#61)
 # ═════════════════════════════════════════════════════════════════════════════
 # When an ix call overran, Claude Code killed the hook at its hooks.json
@@ -3609,6 +3841,9 @@ if command -v timeout >/dev/null 2>&1 || command -v gtimeout >/dev/null 2>&1; th
   slow_case bash-callers-slow          ix-bash.sh       "${_BASH_GREP_FIXTURE}" IX_MOCK_SLEEP_ON="callers"
   slow_case pre-edit-slow              ix-pre-edit.sh   "${FX_IN}/edit_high_risk.json"
   slow_case dependents-slow            ix-dependents.sh "${_DEP_BASH_FIXTURE}"
+  slow_case test-output-slow           ix-test-output.sh "${_NH_LONG}"
+  slow_case test-output-hook-slow      ix-test-output.sh "${_NH_LONG}" IX_MOCK_SLEEP_ON="hook"
+  slow_case stop-slow                  ix-stop.sh       "${_NH_STOP}" IX_STOP_MODE=block
   for _p in "${_slow_pids[@]}"; do wait "${_p}" 2>/dev/null || true; done
 
   for _name in "${_slow_names[@]}"; do
@@ -3796,7 +4031,7 @@ printf '{"session_id":"zp-stop","cwd":"/nonexistent-zp-repo","hook_event_name":"
 
 # Every registered hook is covered here: a new registration fails this check
 # until it gets a default-silence case below.
-_ZP_COVERED=" ix-briefing.sh ix-ingest.sh ix-dependents.sh ix-annotate.sh ix-map.sh "
+_ZP_COVERED=" ix-briefing.sh ix-ingest.sh ix-dependents.sh ix-test-output.sh ix-annotate.sh ix-map.sh ix-stop.sh "
 _zp_uncovered=""
 for _h in $(jq -r '.. | .command? // empty' "${HOOKS_DIR}/hooks.json" | sed 's|.*/||' | sort -u); do
   case "${_ZP_COVERED}" in *" ${_h} "*) ;; *) _zp_uncovered="${_zp_uncovered} ${_h}" ;; esac
@@ -3823,6 +4058,10 @@ run_hook ix-annotate.sh "${_ZP_STOP_FIXTURE}"
 assert_empty "zero/ix-annotate.sh: Stop: nothing"
 run_hook ix-map.sh "${_ZP_STOP_FIXTURE}"
 assert_empty "zero/ix-map.sh: Stop: nothing"
+run_hook ix-test-output.sh "${_DEP_BASH_FIXTURE}"
+assert_empty "zero/ix-test-output.sh: Bash with short output: nothing"
+run_hook ix-stop.sh "${_ZP_STOP_FIXTURE}"
+assert_empty "zero/ix-stop.sh: Stop: nothing"
 
 # The one default-on output: starting points on the session's first task-sized
 # prompt, alone -- no session briefing, no attribution instruction -- and
@@ -3896,6 +4135,8 @@ zp_no_ix ix-ingest.sh "${FX_IN}/edit_high_risk.json"
 assert_empty "zero/no ix: ix-ingest.sh prints nothing by default"
 zp_no_ix ix-map.sh "${_ZP_STOP_FIXTURE}"
 assert_empty "zero/no ix: ix-map.sh prints nothing by default"
+zp_no_ix ix-test-output.sh "${_NH_LONG}"
+assert_empty "zero/no ix: ix-test-output.sh prints nothing by default"
 zp_no_ix ix-ingest.sh "${FX_IN}/edit_high_risk.json" IX_CLAUDE_HINTS=on
 assert_empty "zero/no ix: async ix-ingest.sh prints nothing even with IX_CLAUDE_HINTS=on"
 zp_no_ix ix-map.sh "${_ZP_STOP_FIXTURE}" IX_CLAUDE_HINTS=on
@@ -3912,6 +4153,7 @@ off_case "zero/off: ix-annotate.sh by default" ix-annotate.sh "${_ZP_STOP_FIXTUR
 off_case "zero/off: ix-annotate.sh with IX_ANNOTATE_MODE=off" ix-annotate.sh "${_ZP_STOP_FIXTURE}" IX_ANNOTATE_MODE=off
 off_case "zero/off: ix-briefing.sh with IX_ISSUE_START=off and nothing opted in" ix-briefing.sh "${_ZP_START_FIXTURE}" IX_ISSUE_START=off
 off_case "zero/off: ix-dependents.sh by default" ix-dependents.sh "${FX_IN}/edit_high_risk.json"
+off_case "zero/off: ix-stop.sh by default" ix-stop.sh "${_ZP_STOP_FIXTURE}"
 
 # Opt-in attribution (IX_ANNOTATE_MODE=brief): only on a prompt that follows a
 # turn in which a hook sent [ix] lines (a new ledger record for the session),

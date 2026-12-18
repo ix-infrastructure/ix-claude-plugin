@@ -32,6 +32,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/ix-test-output.sh",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "Stop": [
@@ -51,6 +61,15 @@
             "command": "${CLAUDE_PLUGIN_ROOT}/hooks/ix-map.sh",
             "timeout": 60,
             "async": true
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/ix-stop.sh",
+            "timeout": 10
           }
         ]
       }

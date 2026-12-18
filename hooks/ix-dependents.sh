@@ -23,6 +23,10 @@
 # Never in the way: an older ix without `ix hook`, a backend that is down, an
 # unmapped project or a timeout all print nothing and exit 0.
 #
+# Ix's own switches for the report (IX_HOOK_REPORT, IX_HOOK_TESTS,
+# IX_HOOK_MIN_CONFIDENCE, on CLIs that have them) reach `ix hook` from the
+# environment unchanged; the output shape is the same whatever they say.
+#
 # Off by default: the report rarely names a caller that changes what the agent
 # does next, and it blocks every edit and Bash call while it runs.
 # IX_EDIT_DEPENDENTS=on turns it on.

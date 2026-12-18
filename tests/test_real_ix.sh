@@ -398,6 +398,61 @@ if [ -s "$_IX_CALLS" ]; then pass "[defaults] the ix spy logs a switched-on hook
 else fail "[defaults] the ix spy logs a switched-on hook's calls" "no call logged"; fi
 export PATH="$_PATH_BEFORE_SPY"
 
+# ix-test-output.sh and ix-stop.sh wrap `ix hook` subcommands that are newer
+# than this CLI may be. Each asks `ix capabilities --format json` once per
+# session: on a CLI without the hook (or without `ix capabilities`, as every
+# release before it) it must print nothing, and its second call in the session
+# must start no ix at all.
+section "hooks behind ix capabilities"
+_caps_hooks=$(ix capabilities --format json 2>/dev/null \
+  | jq -r 'select(.schema == "ix-capabilities/1") | (.hooks // []) | join(" ")' 2>/dev/null || true)
+echo "  ix capabilities hooks → [${_caps_hooks}]"
+export PATH="${ROOT_TMP}/ix-spy:${PATH}"
+_long_out=$(printf 'FAIL computeTotal adds\n'; for _i in $(seq 1 150); do printf '    at src/math.test.js:%d:7\n' "$_i"; done)
+for _case in \
+  'ix-test-output.sh|PostToolUse|claude-test-output|' \
+  'ix-stop.sh|Stop|claude-stop|block'; do
+  IFS='|' read -r _hook _event _sub _mode <<< "$_case"
+  SESSION="ci-caps-${_sub}"
+  export TMPDIR="${ROOT_TMP}/tmp-caps-${_sub}"
+  mkdir -p "$TMPDIR"
+  if [ "$_event" = "Stop" ]; then
+    _p=$(jq -cn --arg sid "$SESSION" --arg cwd "$PROJECT" \
+      '{session_id: $sid, cwd: $cwd, hook_event_name: "Stop", stop_hook_active: false}')
+  else
+    _p=$(jq -cn --arg sid "$SESSION" --arg cwd "$PROJECT" --arg out "$_long_out" \
+      '{session_id: $sid, cwd: $cwd, hook_event_name: "PostToolUse", tool_name: "Bash",
+        tool_input: {command: "npx vitest run"},
+        tool_response: {stdout: $out, stderr: "", interrupted: false, isImage: false}}')
+  fi
+  case " ${_caps_hooks} " in
+    *" ${_sub} "*)
+      # This CLI has the hook: whatever it says must be valid for the event.
+      : > "$_IX_CALLS"
+      IX_STOP_MODE="$_mode" run_hook "[caps] ${_hook}: ix has ${_sub}" "$_hook" "$_event" "$_p" \
+        && pass "[caps] ${_hook}: ix has ${_sub}; exit 0, valid output"
+      ;;
+    *)
+      : > "$_IX_CALLS"
+      _label="[caps] ${_hook}: ix without ${_sub}: silent, one probe"
+      if IX_STOP_MODE="$_mode" run_hook "$_label" "$_hook" "$_event" "$_p"; then
+        if [ -n "$OUT" ]; then fail "$_label" "stdout: ${OUT:0:200}"
+        elif [ "$(tr '\n' ';' < "$_IX_CALLS")" != "capabilities --format json;" ]; then
+          fail "$_label" "ix calls: $(tr '\n' ';' < "$_IX_CALLS")"
+        else pass "$_label"; fi
+      fi
+      : > "$_IX_CALLS"
+      _label="[caps] ${_hook}: ix without ${_sub}: second call starts no ix"
+      if IX_STOP_MODE="$_mode" run_hook "$_label" "$_hook" "$_event" "$_p"; then
+        if [ -n "$OUT" ]; then fail "$_label" "stdout: ${OUT:0:200}"
+        elif [ -s "$_IX_CALLS" ]; then fail "$_label" "ix calls: $(tr '\n' ';' < "$_IX_CALLS")"
+        else pass "$_label"; fi
+      fi
+      ;;
+  esac
+done
+export PATH="$_PATH_BEFORE_SPY"
+
 # `ix map <root> --silent` only runs once a graph is complete, which needs a
 # backend; check its flag against the CLI's own help instead.
 section "commands that need a backend to run"
