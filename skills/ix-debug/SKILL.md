@@ -64,7 +64,7 @@ Use the Phase 1–2 results to choose the path:
 - **Inline path (simple bug):** the likely failure is still within a single subsystem, confidence is `>= 0.7`, and the entry point is not an orchestrator with more than 10 callees → continue to Phase 4.
 - **Delegate path (complex bug):** confidence is `< 0.7`, OR the entry point is an orchestrator with more than 10 callees → use the Agent tool with `subagent_type: "general-purpose"` and pass the bug-investigator role brief (in this skill's base directory) and the pre-computed context below.
 
-**You MUST pass pre-computed context so the agent skips redundant work.** Launch the agent with:
+Pass the context you already have so the agent doesn't redo it. Launch the agent with:
 
 > **Role brief:** Read `${CLAUDE_SKILL_DIR}/bug-investigator-brief.md` before anything else and follow it.
 >
