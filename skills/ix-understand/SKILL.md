@@ -18,7 +18,7 @@ Parse `$ARGUMENTS` before doing anything else:
 - `--deep`: full parallel agent strategy
 - `--save [path]`: if present, set `SAVE_PATH`; path is optional — if absent, auto-generate `ix-understand-<target-slug>.md` in cwd (target slug = `TARGET` with spaces and slashes replaced by `-`, or `repo` if TARGET is empty); if `--save` is not given at all, `SAVE_PATH` is empty.
 
-**MANDATORY for `--medium` and `--deep`: This skill MUST use the Agent tool (subagent_type: "general-purpose") for all exploration work, and every agent prompt MUST start with the role-brief line shown in the prompts below (the brief sits in this skill's base directory). Do NOT run ix commands yourself except for the Phase 1 orient commands below. All subsystem exploration MUST be delegated to agents.**
+**When to hand work to a subagent (`--medium`, `--deep`):** a subagent (Agent tool, `subagent_type: "general-purpose"`) pays off when the question is broad: it spans several subsystems, or splits into independent parts that can be explored side by side, and the exploration would otherwise fill this conversation with graph output. A small question (one component, one file, one call path) can be answered directly from the Phase 1 orient data and a few ix commands, without an agent. When you do start agents, begin each prompt with the role-brief line shown in the prompts below (the brief sits in this skill's base directory), and pass the Phase 1 results so the agents don't repeat them.
 
 ## Phase 1 — Orient
 
@@ -108,7 +108,7 @@ Count the number of **significant top-level systems** (file count >= 10 or confi
 
 ## Phase 3A — Single agent (--deep, small codebase)
 
-**You MUST use the Agent tool** with `subagent_type: "general-purpose"` here. Do NOT do this work yourself. Launch one agent with:
+Hand this to one agent (Agent tool, `subagent_type: "general-purpose"`), unless the target turned out small enough to answer directly (see "When to hand work to a subagent" above). Launch it with:
 
 > **Role brief:** Read `${CLAUDE_SKILL_DIR}/system-explorer-brief.md` before anything else and follow it.
 >
@@ -131,7 +131,7 @@ Then present the agent's output directly to the user.
 
 ## Phase 3B — Parallel agents (--deep, large codebase)
 
-**You MUST use the Agent tool** with `subagent_type: "general-purpose"` for each system. Launch **ALL agents in a single message** (this runs them in parallel). Do NOT use `run_in_background`. You must wait for all agents to return before proceeding to Phase 4. Each agent gets:
+Start one agent (Agent tool, `subagent_type: "general-purpose"`) per system. Launching them all in one message runs them in parallel, which is usually fastest; run them in the foreground rather than with `run_in_background`, since Phase 4 needs every result. Each agent gets:
 
 > **Role brief:** Read `${CLAUDE_SKILL_DIR}/system-explorer-brief.md` before anything else and follow it.
 >

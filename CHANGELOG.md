@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `/ix-understand` and `/ix-debug` word their hand-off advice plainly instead of with MUST/MANDATORY. `/ix-understand` now says when a subagent pays off (broad questions spanning several subsystems or splitting into independent parts) and that a small question can be answered directly; launching several agents in one message is kept as a suggestion. `/ix-debug` asks to pass the context already gathered so the agent doesn't redo it.
+
 ## 3.3.0
 
 - **Nothing in Claude's context by default but the first prompt's starting points.** The plugin now follows an output contract (`CLAUDE.md`, "Output contract"): no agent or skill description, MCP tool, session-start text or per-prompt instruction in the model's input, and hooks silent unless Ix is confident. In detail:
